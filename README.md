@@ -92,7 +92,8 @@ manifest.yaml                   integrity pins for binary artifacts
 tools-requirements.txt          venv tool pins (esphome + formatters)
 scripts/                        bootstrap.py / env.sh / artifacts.py / build / format
 external_components/            device-specific components (incl. overrides
-                                of ESPHome internals — map in docs/M0.md §6)
+                                of ESPHome internals — map in
+                                external_components/README.md)
 biscuit/                        device layer (provisioning + node start,
                                 docs/M2.5.md; install/config at M8)
 deps/                           third-party source as pinned git submodules
@@ -111,3 +112,5 @@ gate pending — `docs/M2.md`.
 M2.5 (control handoff: OEM services off, daemon in control) complete —
 true stock-boot acceptance passed; the user's Wi-Fi + HA entity check is
 the remaining gate item — `docs/M2.5.md`.
+M3 (OEM audio pipeline: capture + playback, daemon as the sole AFE consumer)
+complete — `docs/M3.md`.
