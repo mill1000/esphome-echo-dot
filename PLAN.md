@@ -349,6 +349,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
   echo cancellation (playback cancelled from capture) is verified here. The AFE
   utterance/listening state and the coherent hardware mic-mute are deferred to
   M7 (voice-pipeline-adjacent — inert without a wake→record→TTS consumer).
+  (As built in M7: the mic-mute was delivered and verified; the AFE
+  utterance/listening state turned out not to exist on this OEM surface — no
+  writable state, and HA Assist does VAD server-side — so it was dropped.)
   Software ducking on the music write path moves with the media player (M4).
 - The reference project (echo-dot-assist, §3) demonstrates the mixer/AFE
   bindings on this unit; the agent confirms them against the unit before
@@ -376,8 +379,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
   `number: volume` entity is removed.
 - Ducking: provided by the stock `mixer_speaker.apply_ducking` automation
   action but not wired in `dot.yaml` — there is no TTS engine until M7, so
-  audible ducking folds into M7 (the `mix_input_announce` mixer input is
-  reserved for it).
+  audible ducking folds into M7 (as built: the duck applies to the
+  `mix_input_media` music input — ducking music means attenuating the music
+  input, VPE-style).
 - Exploration: how `sendspin` is overridden/ported for host via
   `external_components` (see the M0 note); how Music Assistant discovers and
   configures the device — mDNS is out of scope, so expect manual configuration
@@ -398,8 +402,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
   (As built: the `stop` model is not in the esphome model collection —
   verified — and is pinned from the kahrendt/microWakeWord `stop` release the
   VPE itself references. There is no TTS until M7, so the gate rides the media
-  player — enable on play, disable on idle/pause — and re-homes on the voice
-  assistant's TTS state at M7. A VPE-style wake-word sensitivity select ships
+  player — enable on play, disable on idle/pause (as built at M7 it stayed
+  media-player-tied: armed while music plays, so "stop" can cancel a
+  reply/announcement over it). A VPE-style wake-word sensitivity select ships
   with the milestone.)
 - Carried from M4 (docs/M4.md §6): the OEM AFE only *partially* cancels the
   48 kHz stereo Music stream (~38% residual). Resolve before the
@@ -525,6 +530,105 @@ M3/M4/M5/M6 as-built descriptions). **User approval** before M7.
 - The ring shows the error state while HA is unreachable.
 - Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
   ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
+- As built (docs/M7.md): `voice_assistant` runs in `media_player` mode with
+  `use_wake_word: false` — HA's server-side wake fails `wake-engine-missing`
+  on this install, and VPE itself uses `false`; the wake engine stays
+  on-device. The M3 carry-over AFE utterance/listening state is dropped (no
+  such state exists on the OEM surface; HA Assist does VAD/segmentation
+  server-side; the AFE runs clean autonomously). Ducking applies to the
+  `mix_input_media` music input (VPE parity), fired at the local wake event.
+  The stop word (mww `stop` / OEM STOP) finalised semantics: it cancels the
+  assistant or an in-flight announcement only — **never music playback**.
+  New device-layer work in the biscuit audio component: the OEM Music queue
+  was measured absorbing an ~800 ms burst; it is now depth-capped
+  (`buffer_duration`, via `MixerGetNumBytes`), flushed on stop (`MixerFlush`),
+  and `MixerGetUnderflowMs` is reported as an underflow trip-wire — wake→duck
+  and stop latency ~1–2 s → ~300 ms worst case. Acceptance met on user
+  testing (the mute-coherence test was skipped at user discretion).
+
+### M7.5 — Polish (ring animations, volume & mute indication)
+
+The voice assistant works end-to-end (M7) but the indication layer is basic:
+static ring colors for every state, no volume feedback, no at-a-glance mute.
+Other assistants (even the VPE, which is sparse) animate. M7.5 closes that gap.
+
+**LED ring animations** for the assistant states — static color is wrong for
+"working" states and can't distinguish *the user* turning the ring on from
+*the assistant* taking it over:
+
+1. **Listening** (after wake, recording): spinning animation.
+2. **Processing** (thinking / waiting on HA): breathing animation.
+3. **Responding** (TTS playing): reverse-spinning animation.
+4. **Error** (HA unreachable etc.): breathing **red** animation.
+5. **Startup** (optional): a boot animation (rainbow? thrill me, be creative.) while connecting.
+
+Constraints:
+
+- The user's ring configuration is the *basis*: a light configured yellow at
+  50% brightness animates yellow at 50% (color/brightness scaled, hue kept)
+  — unless a state mandates otherwise (error is red).
+- Not exposed to HA as entities — the preference is that speeds, patterns,
+  and colors stay **easily editable in the YAML** (configuration, not
+  hard-coded in C++). **Exploration topic:** whether the animations can be
+  driven from ESPHome YAML at all (automations/intervals/lambdas vs. C++
+  light effects vs. device-layer support) is not known yet — the agent finds
+  out in M7.5; whichever mechanism lands, keep the tunables in the config.
+- Hardware reality (docs/M2.md): 12 segments × RGB behind a single
+  whole-ring frame latch; the current `biscuit` light platform is uniform
+  color only. Per-segment output and the animation driver are M7.5's
+  exploration — the device layer stays *pure* (it exposes frame writes and
+  owns no animation logic); the animation behavior belongs to the assistant
+  layer / YAML (§0).
+- The animations **take over** the ring while they run and **restore the
+  user's light setting when done** — the user's setting is the basis (the
+  animation scales from its color/brightness), but the animation replaces
+  it while active rather than adding to it. The take-over is visible; that's
+  the point of the animations.
+
+**Deliverable — effects on the light entity**: pre-canned effects (rainbow,
+breathe, spin, …) selectable on the `light` entity, and — *if* the
+animations-in-YAML exploration works out — user-defined effects from the
+config.
+
+**Fallback if animations-in-YAML is a no-go**: the animations (both the
+assistant-state ones above and the light effects) must still be reasonably
+easy to edit — as data-driven C/C++ structures in a header file (pattern
+tables: per-segment color/brightness over time), not tangled in effect
+internals.
+
+**Bonus**: a small terminal simulator that renders ring frames (the 12×RGB
+output) so animation tweaks can be visualized without the device.
+
+**Volume indication**: a volume up/down press briefly shows the current
+volume on the ring (N of 12 segments lit — full ring at MAX, one segment at
+MIN), then returns to whatever the ring was showing.
+
+**Mute indication**: the ring shows the mic-mute state at a glance — e.g.
+4 segments around the ring held constant red (exact design is the
+agent's to propose and the user's to approve).
+
+**Entity / HA polish**:
+
+- **Wake engine vs. wake word selects**: today the consolidated engine+word
+  `select` (M6, §1) coexists with the voice assistant's own wake word
+  `select` — redundant surfaces. Rework so the engine `select` chooses mww
+  vs. pryon, and the wake *word* options show per engine (via the VA's
+  `select` if that integration works out; how the two surface cleanly is
+  the agent's to derive).
+- **Sensitivity masking**: the wake-word sensitivity `select` is a no-op on
+  the pryon model (docs/M6.md §5) — mask/hide it when pryon is the active
+  engine instead of offering a control that does nothing.
+- **Announcement gain**: a `number` entity to set the announcement level
+  relative to music — announcements currently play too quiet against music.
+  (The `speaker_source` player already carries an announcement-volume
+  facility, `announcement_volume_`; expose it.)
+
+- Acceptance: each voice state is recognizably animated and distinct; a
+  user-set color/brightness carries through the animations; volume presses
+  flash the level and revert; mute is visible from across the room; the
+  engine/word selects are non-redundant and per-engine-honest; the
+  announcement level is user-settable and sits above music — **user
+  approval**.
 
 ### M8 — Provisioning (CLI)
 
