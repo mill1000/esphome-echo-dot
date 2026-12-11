@@ -24,7 +24,7 @@ entities.
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
+from esphome.const import CONF_BUFFER_DURATION, CONF_ID
 from esphome.core import CoroPriority, coroutine_with_priority
 
 biscuit_ns = cg.esphome_ns.namespace("biscuit")
@@ -39,6 +39,7 @@ CONF_PLAYBACK_STREAM = "playback_stream"
 _DEFAULT_AUDIO_CONFIG = {
     CONF_CAPTURE_STREAM: "micAsr",
     CONF_PLAYBACK_STREAM: "Music",
+    CONF_BUFFER_DURATION: 200,
 }
 
 
@@ -46,7 +47,8 @@ _DEFAULT_AUDIO_CONFIG = {
 # Capture (micAsr) is fixed at 16 kHz mono s16 by the AFE and is not
 # configurable; the playback (Music) stream runs at the speaker output bus's
 # native 48 kHz stereo s16 by default (the drain converts the 16 kHz mono TTS
-# ring to it on the way out).
+# ring to it on the way out). buffer_duration caps how deep the OEM playback
+# buffer is allowed to run — see BiscuitAudioComponent::set_buffer_duration.
 AUDIO_OPTIONS = cv.Schema(
     {
         cv.Optional(
@@ -55,6 +57,9 @@ AUDIO_OPTIONS = cv.Schema(
         cv.Optional(
             CONF_PLAYBACK_STREAM, default=_DEFAULT_AUDIO_CONFIG[CONF_PLAYBACK_STREAM]
         ): cv.string,
+        cv.Optional(
+            CONF_BUFFER_DURATION, default="200ms"
+        ): cv.positive_time_period_milliseconds,
     }
 )
 
@@ -89,3 +94,4 @@ async def to_code(config):
     acfg = {**_DEFAULT_AUDIO_CONFIG, **(config.get(CONF_AUDIO) or {})}
     cg.add(audio_var.set_capture_stream(acfg[CONF_CAPTURE_STREAM]))
     cg.add(audio_var.set_playback_stream(acfg[CONF_PLAYBACK_STREAM]))
+    cg.add(audio_var.set_buffer_duration(acfg[CONF_BUFFER_DURATION]))

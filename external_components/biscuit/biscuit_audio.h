@@ -52,6 +52,11 @@ struct MixerApi {
   decltype(&MixerOpenPlayAdv) open_play{nullptr};
   decltype(&MixerGetBufPlay) get_buf_play{nullptr};
   decltype(&MixerReleaseBufPlay) release_buf_play{nullptr};
+  // playback buffer management (depth cap + instant stop). Optional: a library
+  // without them degrades to the legacy deep-buffer behavior, not a failure.
+  decltype(&MixerGetNumBytes) get_num_bytes{nullptr};
+  decltype(&MixerFlush) flush{nullptr};
+  decltype(&MixerGetUnderflowMs) underflow_ms{nullptr};
   // shared
   decltype(&MixerClose) close{nullptr};
   decltype(&MixerGetRate) get_rate{nullptr};
@@ -75,6 +80,12 @@ class BiscuitAudioComponent final : public Component {
   /// Playback (Music) stream format. 48 kHz stereo s16.
   void set_playback_sample_rate(uint32_t r) { this->playback_rate_ = r; }
   void set_playback_num_channels(uint8_t c) { this->playback_channels_ = c; }
+  /// Cap on how deep the OEM playback buffer may run, in ms (0 = no cap).
+  /// The Music stream's hardware path absorbs a deep burst before it starts
+  /// draining (measured on-device: 16 slots / ~800 ms), which lands the duck
+  /// late and makes stop/pause drain slowly. Capping the queued depth keeps
+  /// both snappy; the writer thread paces itself against playback_buffered_bytes().
+  void set_buffer_duration(uint32_t ms) { this->buffer_duration_ms_ = ms; }
 
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
@@ -105,6 +116,16 @@ class BiscuitAudioComponent final : public Component {
   /// Blocking write of len bytes (paces to real time via the mixer slot wait).
   /// Returns bytes written.
   size_t playback_write(const uint8_t *buf, size_t len);
+  /// Bytes of audio currently queued in the OEM (committed, not yet played).
+  /// 0 when the stream is closed or the query is unavailable.
+  size_t playback_buffered_bytes();
+  /// Depth cap in bytes for playback_buffered_bytes() (0 = no cap).
+  size_t playback_buffer_cap_bytes() const;
+  /// Discard all queued OEM audio so a stop is instant (no-op if closed).
+  void playback_flush();
+  /// DSP-side underflow counter for the playback stream (units per the OEM;
+  /// the speaker diffs it and logs increases). -1 when unavailable.
+  int playback_underflow_ms();
 
   // --- device layer ---
   void set_biscuit(BiscuitComponent *b) { this->biscuit_ = b; }
@@ -121,6 +142,8 @@ class BiscuitAudioComponent final : public Component {
   std::string playback_stream_{DEFAULT_PLAYBACK_STREAM};
   uint32_t playback_rate_{48000};
   uint8_t playback_channels_{2};
+  /// See set_buffer_duration(). Default keeps the OEM queue shallow by default.
+  uint32_t buffer_duration_ms_{200};
 
   MixerDataTrans *rec_handle_{nullptr};
   MixerDataTrans *play_handle_{nullptr};
@@ -196,6 +219,11 @@ class BiscuitSpeaker final : public speaker::Speaker, public Component {
   /// completes one block-duration after the previous. Used for completion-time
   /// progress reporting (submit-time reporting breaks sync-task accounting).
   int64_t play_finish_us_{0};
+  // Underflow diagnostics (reset each run; logged, see writer_thread_main_).
+  /// Last sampled MixerGetUnderflowMs (-1 = never/unavailable); deltas are
+  /// accumulated into oem_underflow_total_ms_ for the log line.
+  int oem_underflow_ms_{-1};
+  int oem_underflow_total_ms_{0};
 };
 
 }  // namespace esphome::biscuit

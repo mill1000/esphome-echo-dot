@@ -30,6 +30,8 @@ external_components:
 api:
   encryption:
     key: !secret api_key
+  # Disable reboot timeout which kills the process
+  reboot_timeout: 0s
 
 logger:
   level: DEBUG
@@ -59,6 +61,8 @@ host_compat:
 biscuit:
   id: biscuit_device
   audio:
+    # Limit the playback buffer to keep audio realtime
+    buffer_duration: 100ms
 
 light:
   - platform: biscuit
@@ -71,14 +75,24 @@ light:
       restore_mode: RESTORE_DEFAULT_OFF
       initial_state:
         state: true
-        color: 0x0000ff
+        # Red at boot: not connected to HA yet (the error state).
+        # on_client_connected turns the ring blue (idle/ready).
+        color: 0xff0000
 
 switch:
   - platform: biscuit
     biscuit_id: biscuit_device
     mute:
+      id: mic_mute
       name: Mute
       restore_state: none
+      # Terminate voice assistant activity if the mic gets muted
+      on_turn_on:
+        - if:
+            condition:
+              voice_assistant.is_running:
+            then:
+              - voice_assistant.stop:
     led_brightness:
       name: Privacy LED Bright
       restore_state: none
@@ -88,16 +102,38 @@ binary_sensor:
     biscuit_id: biscuit_device
     action:
       name: Action Key
+      # Action button starts assistant, or terminates existing assistant
+      # Unless the mic is muted
+      on_click:
+        - if:
+            condition:
+              switch.is_on: mic_mute
+            then: []  # muted: ignore
+            else:
+              - if:
+                  condition:
+                    voice_assistant.is_running:
+                  then:
+                    - voice_assistant.stop:
+                  else:
+                    - script.execute:
+                        id: start_assistant
+                        ww: ""
     volume_up:
       name: Volume Up Key
+      on_click:
+        - media_player.volume_up: dot_media_player
     volume_down:
       name: Volume Down Key
+      on_click:
+        - media_player.volume_down: dot_media_player
     aux:
       name: Aux Plug
 
 # Mic & speaker using the OEM audio pipeline
 microphone:
   - platform: biscuit
+    id: biscuit_mic
 
 speaker:
   # OEM Music stream (48 kHz stereo)
@@ -116,11 +152,11 @@ speaker:
         timeout: never
       - id: mix_input_media
         timeout: never
-        buffer_duration: 500ms
+        buffer_duration: 100ms
 
-  # Resampler to match inputs to mixer
+  # Resamplers to match inputs to mixer
   - platform: resampler
-    id: resample_input_announce
+    id: resample_announce
     output_speaker: mix_input_announce
     sample_rate: 48000
     bits_per_sample: 16
@@ -131,10 +167,7 @@ speaker:
     sample_rate: 48000
     bits_per_sample: 16
 
-# OEM Pryon wake engine (Amazon's on-device keyword spotter, libpryon.so).
-# Mutually exclusive with micro_wake_word — the Wake Engine select below
-# switches between them live. Fires the same wake signal mww uses: the
-# detected word's name ("ALEXA" wake, "STOP" the OEM cancellation keyword).
+# Amazon's Pryon wake engine
 pryon:
   id: pryon_wake
   # Wake-word sensitivity mapping: "Wake word sensitivity" select option ->
@@ -150,20 +183,20 @@ pryon:
         level: INFO
         format: "Pryon wake engine detected: '%s'"
         args: ["wake_word.c_str()"]
-    # Visual pulse on the LED ring (smoke test; the voice assistant will
-    # drive the listening animation instead).
-    - light.turn_on:
-        id: ring_light
-        state: true
-        color: 0x00ff00
-        brightness: 100%
-        transition_length: 0s
-    - delay: 300ms
-    - light.turn_off:
-        id: ring_light
-        transition_length: 0s
+    # The OEM STOP keyword is a post-wake session-cancel, not a standalone
+    # stop word — it only fires in the awake window right after "Alexa",
+    # which is exactly the cancel cue here.
+    - if:
+        condition:
+          lambda: return wake_word == "STOP";
+        then:
+          - script.execute: cancel_interaction
+        else:
+          - script.execute:
+              id: wake_detected
+              ww: !lambda return wake_word;
 
-# On-device wake word detection
+# Micro wake word engine
 micro_wake_word:
   id: mww
   models:
@@ -182,18 +215,17 @@ micro_wake_word:
         level: INFO
         format: "Wake word detected: '%s'"
         args: ["wake_word.c_str()"]
-    # Visual pulse on the LED ring (smoke test; the voice assistant will
-    # drive the listening animation instead).
-    - light.turn_on:
-        id: ring_light
-        state: true
-        color: 0x00ff00
-        brightness: 100%
-        transition_length: 0s
-    - delay: 300ms
-    - light.turn_off:
-        id: ring_light
-        transition_length: 0s
+    # The internal stop model fires here too (same trigger, VPE pattern):
+    # "Stop" is the standalone cancel word when the gate has it enabled.
+    - if:
+        condition:
+          lambda: return wake_word == "Stop";
+        then:
+          - script.execute: cancel_interaction
+        else:
+          - script.execute:
+              id: wake_detected
+              ww: !lambda return wake_word;
 
 select:
   # Wake engine + word in a single select: each option pairs an engine with
@@ -289,26 +321,63 @@ media_source:
     id: media_source_ffmpeg
     ffmpeg_path: /data/local/tmp/ffmpeg
 
+  # ffmpeg source for the announcement pipeline
+  - platform: audio_ffmpeg
+    id: media_source_announce
+    ffmpeg_path: /data/local/tmp/ffmpeg
+
 media_player:
   - platform: speaker_source
+    id: dot_media_player
     name: Media Player
-    # Stop-word gating: the internal stop model runs only while audio is
-    # playing, so "stop" cancels playback/announcements and stays out of the
-    # way otherwise. The voice assistant's TTS state will gate this instead.
+    # Stop-word gating: the stop word is armed while audio plays (the voice
+    # assistant's TTS state arms it too — see the stop_word_* scripts), so
+    # "stop" cancels playback and stays out of the way otherwise.
     on_play:
-      - micro_wake_word.enable_model: stop
-      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(true);
+      - script.execute: stop_word_on
     on_idle:
-      - micro_wake_word.disable_model: stop
-      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(false);
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            - script.execute: stop_word_off
     on_pause:
-      - micro_wake_word.disable_model: stop
-      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(false);
-    # TODO announcement_pipeline when TTS is implemented
-    # announcement_pipeline:
-    #   speaker: announcement_resampling_speaker
-    #   sample_rate: 16000
-    #   num_channels: 1
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            - script.execute: stop_word_off
+    announcement_pipeline:
+      format: FLAC
+      sample_rate: 48000
+      num_channels: 1   # Mono is fine for announcements
+      speaker: resample_announce
+      sources:
+        - media_source_announce
+    # Duck the media input while an announcement plays
+    on_announcement:
+      - mixer_speaker.apply_ducking:
+          id: mix_input_media
+          decibel_reduction: 20
+          duration: 0.0s
+
+    # Unduck once the announcement is over
+    on_state:
+      - if:
+          condition:
+            and:
+              - not:
+                  voice_assistant.is_running:
+              - not:
+                  media_player.is_announcing: dot_media_player
+          then:
+            - mixer_speaker.apply_ducking:
+                id: mix_input_media
+                decibel_reduction: 0
+                duration: 1.0s
+
     media_pipeline:
       speaker: resample_input_media
       sources:
@@ -322,3 +391,252 @@ media_player:
   - platform: sendspin
     id: sendspin_group_media_player
     sendspin_id: sendspin_hub
+
+voice_assistant:
+  id: va
+  microphone:
+    - microphone: biscuit_mic
+  media_player: dot_media_player
+  # Lets HA manage the mww models (it only affects mww; the Wake Engine
+  # select owns which engine runs).
+  micro_wake_word: mww
+  use_wake_word: false
+  # Use OEM noise suppression / AGC / beamforming on this device
+  noise_suppression_level: 0
+  auto_gain: 0dBFS
+  volume_multiplier: 1.0
+  on_client_connected:
+    - lambda: 'id(va_in_error) = false;'
+    - script.execute: ring_ready
+  on_client_disconnected:
+    # HA unreachable: cancel anything in flight and show the error state.
+    # The red ring stays until on_client_connected — abort_cleanup owns no
+    # ring.
+    - voice_assistant.stop:
+    - script.execute: abort_cleanup
+    - script.execute: ring_error
+  on_start:
+    # Fallback duck for runs HA starts on its own (never via
+    # start_assistant). The primary duck happens immediately in
+    # start_assistant on the local wake-word / action-key event; this is a
+    # no-op then, since apply_ducking is idempotent.
+    - mixer_speaker.apply_ducking:
+        id: mix_input_media
+        decibel_reduction: 20
+        duration: 0.0s
+  on_listening:
+    # STT started: the device is recording the command.
+    - script.execute: ring_listening
+  on_stt_vad_start:
+    - script.execute: ring_listening
+  on_stt_vad_end:
+    - script.execute: ring_thinking
+  on_intent_start:
+    - script.execute: ring_thinking
+  on_intent_progress:
+    # A streaming TTS response is starting.
+    - script.execute: ring_replying
+    - script.execute: stop_word_on
+  on_tts_start:
+    # The reply is speaking: purple ring + arm the stop word so "stop" cancels
+    # mid-reply. on_intent_progress also sets ring_replying on the streaming-TTS
+    # path; setting it here too covers the non-streaming path (idempotent).
+    - script.execute: ring_replying
+    - script.execute: stop_word_on
+  on_end:
+    # NB: HA sends RUN_END after an ERROR too, so this also runs on the error
+    # path — conversation_cleanup checks va_in_error and leaves the red ring
+    # to ring_error_timeout instead of overwriting it with blue.
+    - script.execute: conversation_cleanup
+  on_error:
+    # Log the code: the component only ESP_LOGE:s the generic errors, the
+    # wake-word-timeout/no_wake_word/wake-engine-missing family is silent.
+    - logger.log:
+        level: INFO
+        format: "voice assistant error: %s - %s"
+        args: ["code.c_str()", "message.c_str()"]
+    # duplicate_wake_up_detected and stt-no-text-recognized are UX noise
+    # (VPE ignores them); everything else is an error phase: red ring,
+    # back to ready after a few seconds.
+    - if:
+        condition:
+          and:
+            - lambda: return code != "duplicate_wake_up_detected";
+            - lambda: return code != "stt-no-text-recognized";
+        then:
+          - lambda: 'id(va_in_error) = true;'
+          - script.execute: abort_cleanup
+          - script.execute: ring_error_timeout
+
+globals:
+  # Set by on_error (non-ignored codes), cleared by a new turn, by the error
+  # ring timeout, or by HA reconnecting. While set, end-of-turn cleanup must
+  # not paint the ring blue over the error phase (HA sends RUN_END after
+  # ERROR too).
+  - id: va_in_error
+    type: bool
+    initial_value: 'false'
+
+script:
+  # --- LED ring phases (solid colours; the biscuit ring is a plain RGB
+  # light — no per-segment effects) ----------------------------------------
+  - id: ring_ready
+    then:
+      - light.turn_on:
+          id: ring_light
+          state: true
+          color: 0x0000ff  # blue: idle, waiting for a wake word
+          brightness: 100%
+          transition_length: 0s
+  - id: ring_listening
+    then:
+      - light.turn_on:
+          id: ring_light
+          state: true
+          color: 0x00ff00  # green: wake accepted / listening
+          brightness: 100%
+          transition_length: 0s
+  - id: ring_thinking
+    then:
+      - light.turn_on:
+          id: ring_light
+          state: true
+          color: 0xffa500  # orange: processing (STT end / intent)
+          brightness: 100%
+          transition_length: 0s
+  - id: ring_replying
+    then:
+      - light.turn_on:
+          id: ring_light
+          state: true
+          color: 0x8000ff  # purple: TTS reply
+          brightness: 100%
+          transition_length: 0s
+  - id: ring_error
+    then:
+      - light.turn_on:
+          id: ring_light
+          state: true
+          color: 0xff0000  # red: error / HA unreachable
+          brightness: 100%
+          transition_length: 0s
+  - id: ring_error_timeout
+    mode: restart
+    then:
+      - script.execute: ring_error
+      - delay: 3s
+      - lambda: 'id(va_in_error) = false;'
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            - script.execute: ring_ready
+
+  # --- Assistant control ---------------------------------------------------
+  - id: start_assistant
+    parameters:
+      ww: string  # the detected wake word ("" for the action button)
+    then:
+      # Duck the music here, on the local wake-word / action-key event — the
+      # earliest possible moment. Ducking only on voice_assistant.on_start
+      # audibly lagged the duck, because on_start fires after the HA
+      # round-trip (start request -> RUN_START). The on_start duck is kept as
+      # a fallback for runs HA starts on its own; apply_ducking is idempotent,
+      # so the overlap is a no-op.
+      - mixer_speaker.apply_ducking:
+          id: mix_input_media
+          decibel_reduction: 20
+          duration: 0.0s
+      - lambda: 'id(va_in_error) = false;'
+      - script.execute: ring_listening  # immediate feedback; HA events refine it
+      - voice_assistant.start:
+          wake_word: !lambda |-
+            return ww;
+  - id: wake_detected
+    parameters:
+      ww: string  # the detected wake word
+    then:
+      - if:
+          condition:
+            switch.is_on: mic_mute
+          then:
+            - logger.log: "Wake word ignored: mic is muted"
+          else:
+            - if:
+                condition:
+                  voice_assistant.is_running:
+                then:
+                  # Wake word during a conversation: interrupt it (VPE).
+                  - voice_assistant.stop:
+                else:
+                  - script.execute:
+                      id: start_assistant
+                      ww: !lambda return ww;
+  - id: cancel_interaction
+    then:
+      # "stop" cancels the assistant or an in-flight announcement
+      - if:
+          condition:
+            voice_assistant.is_running:
+          then:
+            - voice_assistant.stop:
+          else:
+            - if:
+                condition:
+                  media_player.is_announcing: dot_media_player
+                then:
+                  - media_player.stop:
+                      id: dot_media_player
+                      announcement: true
+
+  # --- End-of-turn cleanup --------------------------------------------------
+  # Normal end (on_end): wait for the assistant to be fully stopped, unduck,
+  # close the stop-word gate (unless music still plays), ring ready.
+  - id: conversation_cleanup
+    mode: restart
+    then:
+      - wait_until:
+          not:
+            voice_assistant.is_running:
+      - script.execute: unduck_and_gate
+      - if:
+          condition:
+            not:
+              lambda: return id(va_in_error);
+          then:
+            - script.execute: ring_ready
+  # Abort (error / HA disconnect): no waiting, no ring — the caller decides
+  # the ring (error red, or stays red until reconnect), so this never races it.
+  - id: abort_cleanup
+    mode: restart
+    then:
+      - script.execute: unduck_and_gate
+  - id: unduck_and_gate
+    then:
+      - mixer_speaker.apply_ducking:
+          id: mix_input_media
+          decibel_reduction: 0
+          duration: 1.0s
+      - if:
+          condition:
+            # Music still playing -> keep the stop word armed (to cancel a
+            # reply/announcement that comes over it); otherwise the gate
+            # closes. ("stop" itself never pauses music.)
+            media_player.is_playing: dot_media_player
+          then: []
+          else:
+            - script.execute: stop_word_off
+
+  # --- Stop-word gating (both engines) -------------------------------------
+  # mww: the internal stop model is inferred only while enabled. pryon: the
+  # STOP keyword is a post-wake session-cancel the model arms itself in the
+  # awake window — set_stop_word_enabled is a no-op for it, kept for parity.
+  - id: stop_word_on
+    then:
+      - micro_wake_word.enable_model: stop
+      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(true);
+  - id: stop_word_off
+    then:
+      - micro_wake_word.disable_model: stop
+      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(false);

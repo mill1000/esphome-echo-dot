@@ -125,3 +125,7 @@ the M4-carried AEC residual — `docs/M5.md`.
 M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
 "Alexa" wake word fires on-device and the engine select verified live in HA;
 gate pending on user approval — `docs/M6.md`.
+M7 (HA voice turn: voice assistant, announcement pipeline, ducking, OEM
+playback-buffer depth cap + flush) implemented — the full voice path runs
+on-device (wake → HA → TTS heard on the speaker) with ~300 ms playback
+latency; gate pending on the user acceptance tests — `docs/M7.md`.

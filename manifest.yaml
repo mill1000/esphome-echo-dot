@@ -64,6 +64,9 @@ ffmpeg:
           - --enable-cross-compile
           - --disable-asm
           - --enable-swresample
+          - --enable-filter=aresample
+          - --enable-filter=pan
+          - --enable-filter=aconvert
           - --enable-protocol=file
           - --enable-protocol=http
           - --enable-protocol=pipe

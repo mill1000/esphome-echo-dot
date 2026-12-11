@@ -58,6 +58,9 @@ bool BiscuitAudioComponent::mixer_load() {
   this->api_.open_play = reinterpret_cast<decltype(this->api_.open_play)>(S("MixerOpenPlayAdv"));
   this->api_.get_buf_play = reinterpret_cast<decltype(this->api_.get_buf_play)>(S("MixerGetBufPlay"));
   this->api_.release_buf_play = reinterpret_cast<decltype(this->api_.release_buf_play)>(S("MixerReleaseBufPlay"));
+  this->api_.get_num_bytes = reinterpret_cast<decltype(this->api_.get_num_bytes)>(S("MixerGetNumBytes"));
+  this->api_.flush = reinterpret_cast<decltype(this->api_.flush)>(S("MixerFlush"));
+  this->api_.underflow_ms = reinterpret_cast<decltype(this->api_.underflow_ms)>(S("MixerGetUnderflowMs"));
   this->api_.close = reinterpret_cast<decltype(this->api_.close)>(S("MixerClose"));
   this->api_.get_rate = reinterpret_cast<decltype(this->api_.get_rate)>(S("MixerGetRate"));
   this->api_.get_num_ch = reinterpret_cast<decltype(this->api_.get_num_ch)>(S("MixerGetNumCh"));
@@ -123,6 +126,9 @@ void BiscuitAudioComponent::dump_config() {
                 ci.get_bits_per_sample());
   ESP_LOGCONFIG(AUDIO_TAG, "  Playback: %u Hz, %u ch, s%d", pi.get_sample_rate(), pi.get_channels(),
                 pi.get_bits_per_sample());
+  ESP_LOGCONFIG(AUDIO_TAG, "  Playback buffer cap: %u ms%s", this->buffer_duration_ms_,
+                this->api_.get_num_bytes == nullptr ? " (depth query unavailable — uncapped)"
+                                                    : (this->buffer_duration_ms_ == 0 ? " (disabled)" : ""));
 }
 
 bool BiscuitAudioComponent::capture_open() {
@@ -229,6 +235,30 @@ size_t BiscuitAudioComponent::playback_write(const uint8_t *buf, size_t len) {
   return off;
 }
 
+size_t BiscuitAudioComponent::playback_buffered_bytes() {
+  if (this->play_handle_ == nullptr || this->api_.get_num_bytes == nullptr)
+    return 0;
+  return static_cast<size_t>(this->api_.get_num_bytes(this->play_handle_));
+}
+
+size_t BiscuitAudioComponent::playback_buffer_cap_bytes() const {
+  if (this->buffer_duration_ms_ == 0)
+    return 0;
+  return this->playback_info().ms_to_bytes(this->buffer_duration_ms_);
+}
+
+void BiscuitAudioComponent::playback_flush() {
+  if (this->play_handle_ == nullptr || this->api_.flush == nullptr)
+    return;
+  this->api_.flush(this->play_handle_);
+}
+
+int BiscuitAudioComponent::playback_underflow_ms() {
+  if (this->play_handle_ == nullptr || this->api_.underflow_ms == nullptr)
+    return -1;
+  return this->api_.underflow_ms(this->play_handle_);
+}
+
 // ===========================================================================
 //  BiscuitAudioMic — AFE-processed capture published to ESPHome
 // ===========================================================================
@@ -236,15 +266,16 @@ size_t BiscuitAudioComponent::playback_write(const uint8_t *buf, size_t len) {
 void BiscuitAudioMic::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
 
 void BiscuitAudioMic::start() {
-  if (this->running_)
-    return;
-  // Always take a capture reference: capture_open() is refcounted and reuses
-  // an already-open stream, so a concurrent open/close (e.g. the boot
-  // self-test) can never yank the stream out from under us.
+  // Always take a capture reference, even when already running: capture_open()
+  // is refcounted and reuses an already-open stream, so every consumer holds
+  // its own reference and one consumer's stop() can never yank the stream out
+  // from under another.
   if (!this->parent_->capture_open()) {
     ESP_LOGE(AUDIO_TAG, "mic: cannot open capture stream");
     return;
   }
+  if (this->running_)
+    return;  // another consumer already has the capture thread publishing
   this->state_ = microphone::STATE_STARTING;
   this->stopping_ = false;
   this->running_ = true;
@@ -256,13 +287,19 @@ void BiscuitAudioMic::start() {
 void BiscuitAudioMic::stop() {
   if (!this->running_)
     return;
+  // Release our reference first. If other consumers still hold the stream,
+  // the capture thread keeps publishing for them and we stay running.
+  this->parent_->capture_close();
+  if (this->parent_->capture_is_open()) {
+    ESP_LOGD(AUDIO_TAG, "mic stop deferred — other consumers hold the capture");
+    return;
+  }
   this->stopping_ = true;
   this->state_ = microphone::STATE_STOPPING;
   if (this->capture_thread_.joinable())
     this->capture_thread_.join();
   this->running_ = false;
   this->state_ = microphone::STATE_STOPPED;
-  this->parent_->capture_close();
   ESP_LOGI(AUDIO_TAG, "mic stopped");
 }
 
@@ -326,6 +363,9 @@ void BiscuitSpeaker::do_start_() {
   this->state_ = speaker::STATE_RUNNING;
   this->parent_->playback_open();
   this->play_finish_us_ = 0;
+  // Fresh underflow accounting per run (the OEM counter is per stream open).
+  this->oem_underflow_ms_ = -1;
+  this->oem_underflow_total_ms_ = 0;
   this->writer_running_ = true;
   this->writer_thread_ = std::thread(&BiscuitSpeaker::writer_thread_main_, this);
   ESP_LOGI(AUDIO_TAG, "music stream running");
@@ -341,6 +381,8 @@ void BiscuitSpeaker::do_stop_() {
     std::lock_guard<std::mutex> lock(this->ring_mu_);
     this->ring_head_ = this->ring_tail_ = this->ring_used_ = 0;
   }
+  // Flush the buffer to stop playback ASAP
+  this->parent_->playback_flush();
   this->parent_->playback_close();
   ESP_LOGI(AUDIO_TAG, "music stream stopped");
 }
@@ -350,9 +392,7 @@ void BiscuitSpeaker::finish() { this->do_stop_(); }
 void BiscuitSpeaker::ensure_ring_() {
   size_t want = 0;
   if (this->audio_stream_info_.get_sample_rate() > 0) {
-    // ~1 s of 48 kHz stereo: enough for the mixer's buffer_duration (100 ms
-    // default) plus headroom for burst writes.
-    want = this->audio_stream_info_.ms_to_bytes(1000);
+    want = this->audio_stream_info_.ms_to_bytes(100);
   }
   if (want == 0)
     want = 32 * 1024;
@@ -394,10 +434,20 @@ void BiscuitSpeaker::writer_thread_main_() {
 
     if (block_offset < block_size) {
       if (to_read == 0) {
+        // Ring starvation — zero-pad so the OEM stream keeps real-time pace.
+        // Normal between utterances; not tracked. The signal we care about is
+        // the OEM underflow counter (MixerGetUnderflowMs), checked below.
         memset(block.data() + block_offset, 0, block_size - block_offset);
         block_offset = block_size;
       } else {
         continue;
+      }
+    }
+    // Limit the depth of the audio buffer
+    {
+      const size_t cap = this->parent_->playback_buffer_cap_bytes();
+      while (this->writer_running_ && cap > 0 && this->parent_->playback_buffered_bytes() >= cap) {
+        vTaskDelay(pdMS_TO_TICKS(2));
       }
     }
     // Write with poll-retry.
@@ -409,6 +459,19 @@ void BiscuitSpeaker::writer_thread_main_() {
         continue;
       }
       block_written += written;
+    }
+
+    // Check for underflow in audio buffer
+    {
+      const int uf = this->parent_->playback_underflow_ms();
+      if (uf >= 0) {
+        if (this->oem_underflow_ms_ >= 0 && uf > this->oem_underflow_ms_) {
+          this->oem_underflow_total_ms_ += uf - this->oem_underflow_ms_;
+          ESP_LOGW(AUDIO_TAG, "OEM underflow: +%d ms (cumulative %d ms)", uf - this->oem_underflow_ms_,
+                   this->oem_underflow_total_ms_);
+        }
+        this->oem_underflow_ms_ = uf;
+      }
     }
 
     // Report playback progress with COMPLETION-TIME semantics: the mixer

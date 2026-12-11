@@ -7,11 +7,11 @@
 // and the AFE. We never touch ALSA directly, and the library is never bundled —
 // it ships in /system/lib and is dlopen'ed at runtime (biscuit_audio.cpp).
 //
-// ABI evidence (docs/M3.md §2):
+// ABI evidence:
 //   - symbol presence: `llvm-nm -D --defined-only libmixerAPI.so` exports every
 //     name declared here (ARM32 Thumb, e.g. MixerOpenRecCh @0xd8c0,
 //     MixerGetBufRecTimed @0xe0d4, MixerOpenPlayAdv @0xc884);
-//   - signatures: the M3 probes that proved the pipeline end-to-end
+//   - signatures: the probes that proved the pipeline end-to-end
 //     (references/device_libs/mic_test.c, play_test.c) resolved these exact
 //     prototypes through dlsym and drove real capture/playback with them.
 //
@@ -92,6 +92,28 @@ void *MixerGetBufPlay(MixerDataTrans *handle, int *status, uint32_t *size);
 // Commit one written slot, telling the mixer how many bytes were actually
 // written. 0 = ok.
 int MixerReleaseBufPlay(MixerDataTrans *handle, uint32_t written_bytes);
+
+// Bytes of committed audio the mixer has not played out yet — the occupancy of
+// the playback queue. Verified on-device (references/device_libs/depth_test.c):
+// it rises by one slot per MixerReleaseBufPlay and falls as the DSP consumes
+// it, so it is a true depth query. The daemon uses it to cap how deep the OEM
+// buffer is allowed to run (BiscuitAudioComponent::playback_buffered_bytes).
+uint32_t MixerGetNumBytes(MixerDataTrans *handle);
+
+// Discard every committed-but-unplayed slot and return the stream to an empty,
+// writable state without closing it. Verified on-device
+// (references/device_libs/flush_test.c): occupancy drops to 0 immediately and
+// subsequent MixerGetBufPlay/MixerReleaseBufPlay keep working. Used for an
+// instant stop instead of draining the queue at real time
+// (BiscuitAudioComponent::playback_flush).
+int MixerFlush(MixerDataTrans *handle);
+
+// Milliseconds of playback underflow the DSP has seen on this stream. Sampled
+// by references/device_libs/depth_test.c (stayed 0 through fill/drain cycles);
+// the daemon reads it after every block commit and logs increases
+// (BiscuitAudioComponent::playback_underflow_ms). Treat the units as
+// "whatever the OEM counts" — a monotone counter we diff, not a calibration.
+int MixerGetUnderflowMs(MixerDataTrans *handle);
 
 // --- shared ----------------------------------------------------------------
 

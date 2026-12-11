@@ -49,6 +49,16 @@ bool AudioFFmpegMediaSource::play_uri(const std::string &uri) {
   if (this->worker_.joinable())
     this->worker_.join();
 
+  // Kill any lingering child that loop() has not gotten to yet
+  if (this->ffmpeg_pid_ > 0) {
+    int stale_status = 0;
+    if (waitpid(this->ffmpeg_pid_, &stale_status, WNOHANG) == 0) {
+      ::kill(this->ffmpeg_pid_, SIGKILL);
+      waitpid(this->ffmpeg_pid_, &stale_status, 0);
+    }
+    this->ffmpeg_pid_ = -1;
+  }
+
   int pipefd[2];
   if (pipe(pipefd) != 0) {
     ESP_LOGE(TAG, "pipe failed: %s", strerror(errno));
@@ -118,11 +128,13 @@ bool AudioFFmpegMediaSource::play_uri(const std::string &uri) {
 void AudioFFmpegMediaSource::handle_command(media_source::MediaSourceCommand command) {
   switch (command) {
     case media_source::MediaSourceCommand::STOP:
+      // Terminate process and unconditionally change state to idle
+      // Matches the upstream audio_http's decoder_->stop() behavior
       if (this->running_.exchange(false)) {
         this->signal_process_(SIGTERM);
-        this->paused_ = false;
-        this->set_state_(media_source::MediaSourceState::IDLE);
       }
+      this->paused_ = false;
+      this->set_state_(media_source::MediaSourceState::IDLE);
       break;
     case media_source::MediaSourceCommand::PAUSE:
       if (this->running_.load() && !this->paused_) {
@@ -186,7 +198,8 @@ void AudioFFmpegMediaSource::worker_main() {
 }
 
 void AudioFFmpegMediaSource::loop() {
-  if (!this->running_.load() || !this->stream_over_.load())
+  // Reap whenever the worker has finished
+  if (!this->stream_over_.load())
     return;
   // Capture the pid we're cleaning up. If play_uri() has already started a
   // new source, ffmpeg_pid_ will have changed — skip the cleanup.
@@ -195,6 +208,9 @@ void AudioFFmpegMediaSource::loop() {
     this->worker_.join();
   if (this->ffmpeg_pid_ != cleanup_pid)
     return;  // New source started — don't touch it
+
+  // Clear the flag before doing the cleanup, or every subsequent loop might try again
+  this->stream_over_ = false;
 
   bool clean = false;
   if (cleanup_pid > 0) {
@@ -212,7 +228,8 @@ void AudioFFmpegMediaSource::loop() {
   this->ffmpeg_pid_ = -1;
   this->running_ = false;
   ESP_LOGI(TAG, "stream ended (%s)", clean ? "clean" : "error or terminated");
-  this->set_state_(clean ? media_source::MediaSourceState::IDLE : media_source::MediaSourceState::ERROR);
+  // Always IDLE, even after a failed stream
+  this->set_state_(media_source::MediaSourceState::IDLE);
 }
 
 void AudioFFmpegMediaSource::signal_process_(int sig) {
