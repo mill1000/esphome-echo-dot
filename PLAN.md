@@ -646,7 +646,7 @@ requirement and the bonus terminal simulator (unneeded). "Selectable on the
 masking uses a static pseudo-option ("n/a (pryon)") — ESPHome has no
 runtime entity hiding.
 
-### M8 — Provisioning (CLI)
+### M8 — Provisioning (CLI) and the boot story
 
 - CLI tool: installs the satellite on the device (per §4's install options)
   and configures Wi-Fi (user-supplied credentials). That is all provisioning
@@ -662,9 +662,10 @@ runtime entity hiding.
 - Completes the §4 boot story: the daemon launches at boot (outcome 2, with a
   restart mechanism), survives reboots (outcome 7), and the path to stock
   works (outcome 8) — packaged as the installable artifact and verified on a
-  fresh root. Wi-Fi and the firewall port ride on the OEM's own boot
-  mechanisms found at M1 (init services + the `debug_firewall.sh` hook —
-  docs/M1.md §1–2).
+  fresh root. Wi-Fi handoff, the firewall, and the OEM voice-service stop are
+  driven by M8's own init service (`dot.rc` → `dot-start.sh`, installed under
+  `/system/etc/init/`); the M1-era `debug_firewall.sh` hook was dropped
+  (user-directed — docs/M8.md §1, §6).
 - Acceptance: from a fresh root, the CLI installs the satellite and configures
   Wi-Fi; a fresh boot brings the full satellite up with zero manual steps;
   separately, the user adds the device in HA by IP and the full entity set
