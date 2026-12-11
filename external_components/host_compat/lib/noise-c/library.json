@@ -1,0 +1,20 @@
+{
+  "name": "noise-c",
+  "version": "1.0.0",
+  "build": {
+    "srcDir": "../../deps/noise-c/src",
+    "includeDir": "../../deps/noise-c/include",
+    "flags": [
+      "-DNOISE_USE_PROTOCOL_NAME_TABLE=1",
+      "-DNOISE_USE_FALLBACK=0",
+      "-DNOISE_USE_HFS=0"
+    ]
+  },
+  "dependencies": [
+    {
+      "owner": "esphome",
+      "name": "libsodium",
+      "version": "1.10021.12"
+    }
+  ]
+}

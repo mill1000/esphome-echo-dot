@@ -1,0 +1,18 @@
+[submodule "external_components/host_compat/deps/ArduinoJson"]
+	path = external_components/host_compat/deps/ArduinoJson
+	url = https://github.com/bblanchon/ArduinoJson
+[submodule "external_components/host_compat/deps/IXWebSocket"]
+	path = external_components/host_compat/deps/IXWebSocket
+	url = https://github.com/machinezone/IXWebSocket
+[submodule "external_components/host_compat/deps/micro-flac"]
+	path = external_components/host_compat/deps/micro-flac
+	url = https://github.com/esphome-libs/micro-flac
+[submodule "external_components/host_compat/deps/noise-c"]
+	path = external_components/host_compat/deps/noise-c
+	url = https://github.com/esphome-libs/noise-c
+[submodule "external_components/host_compat/deps/sendspin-cpp"]
+	path = external_components/host_compat/deps/sendspin-cpp
+	url = https://github.com/sendspin/sendspin-cpp
+[submodule "external_components/host_compat/deps/esp-audio-libs"]
+	path = external_components/host_compat/deps/esp-audio-libs
+	url = https://github.com/esphome-libs/esp-audio-libs

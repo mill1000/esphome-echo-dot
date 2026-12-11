@@ -24,6 +24,14 @@ done
 # Check if binary is present
 [ -x "$DAEMON" ] || { echo "ESPHome binary not present at $DAEMON. Copy binary to device first." >&2; exit 1; }
 
+# Open the node's ports
+# 6053: ESPHome API   
+# 8928: Sendspin WS server
+for port in 6053 8928; do
+  rule="INPUT -i wlan0 -p tcp --dport $port -j ACCEPT"
+  iptables -C $rule 2>/dev/null || iptables -A $rule
+done
+
 # Stop the services
 echo "Stopping OEM services: $SERVICES"
 for s in $SERVICES; do
@@ -49,7 +57,20 @@ fi
 echo "OEM services shutdown."
 
 # Kill any existing daemon process
-pkill $DAEMON_NAME 2>/dev/null || true
+pkill -l KILL "$DAEMON_NAME" 2>/dev/null || true
+
+# Kill any stray ffmpeg children
+pkill -l KILL ffmpeg 2>/dev/null || true
+
+# Wait for process to terminate
+for _ in $(seq 1 15); do
+  [ -z "$(pidof "$DAEMON_NAME" 2>/dev/null)" ] && break
+  sleep 1
+done
+if [ -n "$(pidof "$DAEMON_NAME" 2>/dev/null)" ]; then
+  echo "Error. Existing daemon did not exit: $(pidof "$DAEMON_NAME")" >&2
+  exit 1
+fi
 
 cd / || exit 1
 if [ "$FOREGROUND" = 1 ]; then

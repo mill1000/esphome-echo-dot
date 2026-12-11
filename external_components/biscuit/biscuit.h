@@ -15,7 +15,6 @@
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/light/light_output.h"
-#include "esphome/components/number/number.h"
 #include "esphome/components/switch/switch.h"
 
 namespace esphome::biscuit {
@@ -78,7 +77,6 @@ class BiscuitComponent;
 class BiscuitRingLight;
 class BiscuitMuteSwitch;
 class BiscuitLedBrightness;
-class BiscuitVolume;
 
 /// Central device controller.
 ///
@@ -92,7 +90,8 @@ class BiscuitVolume;
 ///    latch in both directions (physical press -> event; HA write ->
 ///    software cut/release) plus audiod AllowMic (the OEM service that
 ///    normally syncs them, acebuttond, is stopped)
-///  - volume is a plain read/write number (audiod MainVolume via LIPC)
+///  - the OEM master volume (audiod MainVolume via LIPC) is driven by the
+///    media player's volume through the audio component
 ///  - the ring is a plain RGB light
 ///  - the aux jack is a binary sensor
 ///
@@ -102,7 +101,6 @@ class BiscuitComponent final : public Component {
  public:
   void set_ring_light(BiscuitRingLight *light) { this->ring_light_ = light; }
   void set_mute_switch(BiscuitMuteSwitch *sw) { this->mute_switch_ = sw; }
-  void set_volume(BiscuitVolume *volume) { this->volume_ = volume; }
   void set_action_key(binary_sensor::BinarySensor *s) { this->action_key_ = s; }
   void set_volume_up_key(binary_sensor::BinarySensor *s) { this->volume_up_key_ = s; }
   void set_volume_down_key(binary_sensor::BinarySensor *s) { this->volume_down_key_ = s; }
@@ -151,7 +149,6 @@ class BiscuitComponent final : public Component {
   BiscuitRingLight *ring_light_{nullptr};
   BiscuitMuteSwitch *mute_switch_{nullptr};
   BiscuitLedBrightness *led_brightness_{nullptr};
-  BiscuitVolume *volume_{nullptr};
   binary_sensor::BinarySensor *action_key_{nullptr};
   binary_sensor::BinarySensor *volume_up_key_{nullptr};
   binary_sensor::BinarySensor *volume_down_key_{nullptr};
@@ -236,20 +233,6 @@ class BiscuitLedBrightness final : public switch_::Switch, public Component {
 
   BiscuitComponent *controller_{nullptr};
   uint32_t next_poll_{0};
-};
-
-/// OEM volume (audiod MainVolume, 0-100). Plain LIPC get/set; the keys do
-/// NOT change it — they are exposed as sensors for the assistant layer.
-class BiscuitVolume final : public number::Number, public Component {
- public:
-  void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }
-  float get_setup_priority() const override { return setup_priority::DATA; }
-  void setup() override;
-
- protected:
-  void control(float value) override;
-
-  BiscuitComponent *controller_{nullptr};
 };
 
 /// 3.5mm jack plug detection (1 s poll of the accdet driver).

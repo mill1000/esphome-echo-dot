@@ -53,26 +53,29 @@ struct MixerApi {
   }
 };
 
+class BiscuitComponent;  // fwd (device layer; LIPC surface)
+class BiscuitSpeaker;    // fwd
+
 /// Central OEM audio pipeline. Owns the mixer client and the two stream
 /// handles (one capture, one playback), and exposes a small synchronous
-/// read/write surface to the mic and speaker entities. It owns no audio
-/// behavior — the assistant layer (wake engines, voice pipeline) decides what
-/// the audio means.
+/// read/write surface to the mic and speaker entities.
 class BiscuitAudioComponent final : public Component {
  public:
   void set_capture_stream(const std::string &s) { this->capture_stream_ = s; }
   void set_playback_stream(const std::string &s) { this->playback_stream_ = s; }
-  void set_sample_rate(uint32_t r) { this->sample_rate_ = r; }
-  void set_num_channels(uint8_t c) { this->num_channels_ = c; }
-  void set_bits_per_sample(uint8_t b) { this->bits_ = b; }
+  /// Playback (Music) stream format. 48 kHz stereo s16.
+  void set_playback_sample_rate(uint32_t r) { this->playback_rate_ = r; }
+  void set_playback_num_channels(uint8_t c) { this->playback_channels_ = c; }
 
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
   void dump_config() override;
 
-  /// Stream format (16 kHz mono s16 by default) for both directions.
-  audio::AudioStreamInfo stream_info() const {
-    return audio::AudioStreamInfo(this->bits_, this->num_channels_, this->sample_rate_);
+  /// Capture (micAsr) format: fixed by the AFE (16 kHz mono s16).
+  audio::AudioStreamInfo capture_info() const { return audio::AudioStreamInfo(16, 1, 16000); }
+  /// Playback (Music) stream format.
+  audio::AudioStreamInfo playback_info() const {
+    return audio::AudioStreamInfo(16, this->playback_channels_, this->playback_rate_);
   }
 
   // --- capture (read) surface, used by the mic ---
@@ -90,25 +93,27 @@ class BiscuitAudioComponent final : public Component {
   /// Returns bytes written.
   size_t playback_write(const uint8_t *buf, size_t len);
 
+  // --- device layer ---
+  void set_biscuit(BiscuitComponent *b) { this->biscuit_ = b; }
+  /// Master speaker volume (0..1) → audiod MainVolume (0..100).
+  void set_master_volume(float volume);
+
  protected:
   bool mixer_load();
-  /// Adopt group aipc so the mixer can read our control file. Best-effort.
   void adopt_aipc_group();
-  /// One-shot boot health check: open the capture, read ~1 s of ambient,
-  /// log the RMS, close. Verifies the mixer client + aipc path in the daemon
-  /// context without needing a voice-pipeline consumer.
   void capture_self_test();
 
   MixerApi api_;
   std::string capture_stream_{DEFAULT_CAPTURE_STREAM};
   std::string playback_stream_{DEFAULT_PLAYBACK_STREAM};
-  uint32_t sample_rate_{16000};
-  uint8_t num_channels_{1};
-  uint8_t bits_{16};
+  uint32_t playback_rate_{48000};
+  uint8_t playback_channels_{2};
 
   void *rec_handle_{nullptr};
   void *play_handle_{nullptr};
   std::atomic<bool> capture_stopping_{false};
+
+  BiscuitComponent *biscuit_{nullptr};
 };
 
 /// The OEM microphone: reads the AFE-processed capture (micAsr) on a dedicated
@@ -130,33 +135,51 @@ class BiscuitAudioMic final : public microphone::Microphone, public Component {
   std::atomic<bool> stopping_{false};
 };
 
-/// The OEM speaker: writes audio into the mixer's Music stream (TTS + media).
-class BiscuitAudioSpeaker final : public speaker::Speaker, public Component {
+/// The OEM Music stream speaker: the mixer's output. Buffers incoming PCM and
+/// writes full blocks to the hardware playback stream.
+class BiscuitSpeaker final : public speaker::Speaker, public Component {
  public:
   void set_parent(BiscuitAudioComponent *parent) { this->parent_ = parent; }
   float get_setup_priority() const override { return setup_priority::DATA; }
-  void setup() override;
+  void setup() override {}
+  void loop() override;
   void start() override;
   void stop() override;
   void finish() override;
   size_t play(const uint8_t *data, size_t length) override;
   bool has_buffered_data() const override;
 
+  /// The mixer reports playback progress here.
+  void notify_frames_played(uint32_t frames, int64_t timestamp) {
+    this->audio_output_callback_.call(frames, timestamp);
+  }
+
+  /// Entity volume = the OEM master (audiod MainVolume).
+  void set_volume(float volume) override;
+
  protected:
-  void drain_thread_main();
-  void wait_until_ring_empty_();
+  std::atomic<bool> start_requested_{false};
+  std::atomic<bool> stop_requested_{false};
+  void do_start_();
+  void do_stop_();
+
+  void ensure_ring_();
+  void writer_thread_main_();
 
   BiscuitAudioComponent *parent_{nullptr};
-  // Ring buffer decoupling play() callers from the mixer's real-time slot wait.
   std::vector<uint8_t> ring_;
   size_t ring_head_{0};
   size_t ring_tail_{0};
   size_t ring_used_{0};
-  mutable std::mutex ring_mu_;  // mutable: has_buffered_data() is const
+  mutable std::mutex ring_mu_;
   std::condition_variable ring_cv_;
-  std::thread drain_thread_;
-  std::atomic<bool> drain_running_{false};
-  bool drain_stop_{false};
+  std::thread writer_thread_;
+  bool writer_running_{false};
+  /// Deadline schedule: wall-clock time when the most recent block finishes
+  /// "playing". The mixer paces block consumption at real time, so each block
+  /// completes one block-duration after the previous. Used for completion-time
+  /// progress reporting (submit-time reporting breaks sync-task accounting).
+  int64_t play_finish_us_{0};
 };
 
 }  // namespace esphome::biscuit

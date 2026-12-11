@@ -1,0 +1,9 @@
+{
+  "name": "ixwebsocket",
+  "version": "1.0.0",
+  "build": {
+    "srcDir": "../../deps/IXWebSocket/ixwebsocket",
+    "includeDir": "../../deps/IXWebSocket",
+    "srcFilter": "+<*> -<IXBench.cpp> -<IXSocketOpenSSL.cpp> -<IXSocketMbedTLS.cpp> -<IXSocketAppleSSL.cpp>"
+  }
+}

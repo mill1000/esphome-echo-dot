@@ -84,9 +84,4 @@ done
 # Report IP
 echo "Wi-fi connected. wlan0 IP: $ip"
 
-# Configure ip table
-echo "Configuring iptables to allow ESPHome API port"
-rule="INPUT -i wlan0 -p tcp --dport 6053 -j ACCEPT"
-dev "iptables -C $rule 2>/dev/null" || dev "iptables -A $rule"
-
 echo "Done"

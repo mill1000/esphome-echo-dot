@@ -523,26 +523,6 @@ void BiscuitLedBrightness::loop() {
 }
 
 // ---------------------------------------------------------------------------
-// BiscuitVolume
-// ---------------------------------------------------------------------------
-
-void BiscuitVolume::setup() {
-  int v = this->controller_ != nullptr ? this->controller_->volume_get() : -1;
-  if (v >= 0)
-    this->publish_state((float) v);
-}
-
-void BiscuitVolume::control(float value) {
-  int v = (int) (value + 0.5f);
-  if (v < 0)
-    v = 0;
-  if (v > 100)
-    v = 100;
-  if (this->controller_ != nullptr && this->controller_->volume_set(v))
-    this->publish_state((float) v);
-}
-
-// ---------------------------------------------------------------------------
 // BiscuitAuxSensor
 // ---------------------------------------------------------------------------
 

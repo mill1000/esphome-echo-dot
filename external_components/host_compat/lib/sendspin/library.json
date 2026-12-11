@@ -1,0 +1,16 @@
+{
+  "name": "sendspin-cpp",
+  "version": "1.0.0",
+  "build": {
+    "srcDir": "../../deps/sendspin-cpp/src",
+    "includeDir": "../../deps/sendspin-cpp/include",
+    "srcFilter": "+<*> -<esp/*> -<metadata_role.cpp> -<color_role.cpp> -<artwork_role.cpp> -<visualizer_role.cpp> -<source_role.cpp> -<source_task.cpp> -<source_encoder_opus.cpp>",
+    "flags": [
+      "-DSENDSPIN_ENABLE_PLAYER=1",
+      "-DSENDSPIN_ENABLE_CONTROLLER=1",
+      "-DARDUINOJSON_ENABLE_STD_STRING=1",
+      "-DARDUINOJSON_USE_LONG_LONG=1",
+      "-I../../deps/sendspin-cpp/src/host"
+    ]
+  }
+}

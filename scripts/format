@@ -21,7 +21,8 @@ yamllint_opts="{extends: default, rules: {$yml_rules}}"
 yamllint -d "$yamllint_opts" dot.yaml manifest.yaml
 
 # Run clang-fromat
-cc_files="$(find ./external_components ./biscuit -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) 2>/dev/null || true)"
+# Exclude vendored deps: they are third-party checkouts and must not be reformatted
+cc_files="$(find ./external_components ./biscuit -path './external_components/host_compat/deps' -prune -o -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -print 2>/dev/null || true)"
 if [ -n "$cc_files" ]; then
   clang-format -i $cc_files
 fi

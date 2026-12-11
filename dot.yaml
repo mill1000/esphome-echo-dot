@@ -16,17 +16,29 @@ api:
 logger:
   level: DEBUG
 
+host:
+  # Dummy MAC identifying this node to Home Assistant.
+  # The host platform has no network.
+  mac_address: "98:35:69:ab:f6:79"
+
 # Android API-25 bionic compatibility
 bionic_compat:
 
-host:
-  # Dummy MAC identifying this node to Home Assistant. The host platform has
-  # no NIC; Wi-Fi is owned by the OS, not ESPHome (PLAN.md §6, M1).
-  mac_address: "98:35:69:ab:f6:79"
+# Host -> FreeRTOS compatibility layer & third-party libraries
+host_compat:
+  libraries:
+    - ArduinoJson
+    - esp-audio-libs
+    - ixwebsocket
+    - micro-ogg-demuxer
+    - micro-flac
+    - sendspin-cpp
+    - esphome/noise-c
 
 # Echo Dot Gen 2 (biscuit) device layer
 biscuit:
   id: biscuit_device
+  audio:
 
 light:
   - platform: biscuit
@@ -62,16 +74,77 @@ binary_sensor:
     aux:
       name: Aux Plug
 
-number:
-  - platform: biscuit
-    biscuit_id: biscuit_device
-    volume:
-      name: Volume
-      # Folds into the Sendspin media player's volume at M4.
-
 # Mic & speaker using the OEM audio pipeline
 microphone:
   - platform: biscuit
 
 speaker:
+  # OEM Music stream (48 kHz stereo)
   - platform: biscuit
+    id: dot_speaker
+    sample_rate: 48000
+    num_channels: 2
+    bits_per_sample: 16
+
+  # Mixer to combine announcement with media playback
+  - platform: mixer
+    output_speaker: dot_speaker
+    num_channels: 2
+    source_speakers:
+      - id: mix_input_announce
+        timeout: never
+      - id: mix_input_media
+        timeout: never
+        buffer_duration: 500ms
+
+  # Resampler to match inputs to mixer
+  - platform: resampler
+    id: resample_input_announce
+    output_speaker: mix_input_announce
+    sample_rate: 48000
+    bits_per_sample: 16
+
+  - platform: resampler
+    id: resample_input_media
+    output_speaker: mix_input_media
+    sample_rate: 48000
+    bits_per_sample: 16
+
+sendspin:
+  id: sendspin_hub
+
+media_source:
+  # Sendspin media source
+  - platform: sendspin
+    id: media_source_sendspin
+    sample_rate: 48000
+    bits_per_sample: 16
+    # Compensate for latency of OEM audio pipeline
+    initial_static_delay: 120ms
+
+  # ffmpeg media source for HTTP/HTTP streams
+  - platform: audio_ffmpeg
+    id: media_source_ffmpeg
+    ffmpeg_path: /data/local/tmp/ffmpeg
+
+media_player:
+  - platform: speaker_source
+    name: Media Player
+    # TODO announcement_pipeline when TTS is implemented
+    # announcement_pipeline:
+    #   speaker: announcement_resampling_speaker
+    #   sample_rate: 16000
+    #   num_channels: 1
+    media_pipeline:
+      speaker: resample_input_media
+      sources:
+        - media_source_sendspin
+        - media_source_ffmpeg
+      format: FLAC
+      sample_rate: 48000
+      num_channels: 2
+
+  # Sendspin player to relay event to server
+  - platform: sendspin
+    id: sendspin_group_media_player
+    sendspin_id: sendspin_hub

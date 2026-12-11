@@ -1,16 +1,21 @@
 #include "biscuit_audio.h"
 
+#include "biscuit.h"
+
 #include <dlfcn.h>
 #include <errno.h>
+#include <grp.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <vector>
 
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::biscuit {
@@ -18,6 +23,13 @@ namespace esphome::biscuit {
 // ===========================================================================
 //  BiscuitAudioComponent — mixer client + stream handles
 // ===========================================================================
+
+void BiscuitAudioComponent::set_master_volume(float volume) {
+  if (this->biscuit_ == nullptr)
+    return;
+  int v = static_cast<int>(volume * 100.0f + 0.5f);
+  this->biscuit_->volume_set(clamp(v, 0, 100));
+}
 
 void BiscuitAudioComponent::adopt_aipc_group() {
   if (getgid() == AIPC_GID)
@@ -62,8 +74,9 @@ void BiscuitAudioComponent::setup() {
     return;
   }
   this->adopt_aipc_group();
+  auto pi = this->playback_info();
   ESP_LOGI(AUDIO_TAG, "OEM audio ready (capture=%s playback=%s %uHz %uch s%d)", this->capture_stream_.c_str(),
-           this->playback_stream_.c_str(), this->sample_rate_, this->num_channels_, this->bits_);
+           this->playback_stream_.c_str(), pi.get_sample_rate(), pi.get_channels(), pi.get_bits_per_sample());
   std::thread(&BiscuitAudioComponent::capture_self_test, this).detach();
 }
 
@@ -74,7 +87,7 @@ void BiscuitAudioComponent::capture_self_test() {
     ESP_LOGE(AUDIO_TAG, "self-test: capture open failed");
     return;
   }
-  auto info = this->stream_info();
+  auto info = this->capture_info();
   const size_t block = info.frames_to_bytes(800);
   std::vector<uint8_t> buf(block, 0);
   int64_t sum_sq = 0;
@@ -101,7 +114,12 @@ void BiscuitAudioComponent::dump_config() {
   ESP_LOGCONFIG(AUDIO_TAG, "OEM Audio");
   ESP_LOGCONFIG(AUDIO_TAG, "  Capture stream:  %s", this->capture_stream_.c_str());
   ESP_LOGCONFIG(AUDIO_TAG, "  Playback stream: %s", this->playback_stream_.c_str());
-  ESP_LOGCONFIG(AUDIO_TAG, "  Format: %u Hz, %u ch, s%d", this->sample_rate_, this->num_channels_, this->bits_);
+  auto pi = this->playback_info();
+  auto ci = this->capture_info();
+  ESP_LOGCONFIG(AUDIO_TAG, "  Capture:  %u Hz, %u ch, s%d (AFE-fixed)", ci.get_sample_rate(), ci.get_channels(),
+                ci.get_bits_per_sample());
+  ESP_LOGCONFIG(AUDIO_TAG, "  Playback: %u Hz, %u ch, s%d", pi.get_sample_rate(), pi.get_channels(),
+                pi.get_bits_per_sample());
 }
 
 bool BiscuitAudioComponent::capture_open() {
@@ -109,9 +127,10 @@ bool BiscuitAudioComponent::capture_open() {
     return true;
   if (this->api_.open_rec == nullptr)
     return false;
-  this->rec_handle_ = this->api_.open_rec(this->capture_stream_.c_str(), this->num_channels_);
+  const uint8_t cap_ch = this->capture_info().get_channels();
+  this->rec_handle_ = this->api_.open_rec(this->capture_stream_.c_str(), cap_ch);
   if (this->rec_handle_ == nullptr) {
-    ESP_LOGE(AUDIO_TAG, "MixerOpenRecCh(%s,%u) rejected by mixer", this->capture_stream_.c_str(), this->num_channels_);
+    ESP_LOGE(AUDIO_TAG, "MixerOpenRecCh(%s,%u) rejected by mixer", this->capture_stream_.c_str(), cap_ch);
     return false;
   }
   ESP_LOGI(AUDIO_TAG, "capture '%s' open (rate=%d ch=%d bits=%d)", this->capture_stream_.c_str(),
@@ -148,15 +167,16 @@ bool BiscuitAudioComponent::playback_open() {
     return true;
   if (this->api_.open_play == nullptr)
     return false;
-  this->play_handle_ =
-      this->api_.open_play(this->sample_rate_, this->num_channels_, this->bits_, 0, this->playback_stream_.c_str());
+  auto info = this->playback_info();
+  this->play_handle_ = this->api_.open_play(info.get_sample_rate(), info.get_channels(), info.get_bits_per_sample(), 0,
+                                            this->playback_stream_.c_str());
   if (this->play_handle_ == nullptr) {
-    ESP_LOGE(AUDIO_TAG, "MixerOpenPlayAdv(%u,%u,s%d,0,%s) rejected by mixer", this->sample_rate_, this->num_channels_,
-             this->bits_, this->playback_stream_.c_str());
+    ESP_LOGE(AUDIO_TAG, "MixerOpenPlayAdv(%u,%u,s%d,0,%s) rejected by mixer", info.get_sample_rate(),
+             info.get_channels(), info.get_bits_per_sample(), this->playback_stream_.c_str());
     return false;
   }
-  ESP_LOGI(AUDIO_TAG, "playback '%s' open (%uHz %uch s%d)", this->playback_stream_.c_str(), this->sample_rate_,
-           this->num_channels_, this->bits_);
+  ESP_LOGI(AUDIO_TAG, "playback '%s' open (%uHz %uch s%d)", this->playback_stream_.c_str(), info.get_sample_rate(),
+           info.get_channels(), info.get_bits_per_sample());
   return true;
 }
 
@@ -192,7 +212,7 @@ size_t BiscuitAudioComponent::playback_write(const uint8_t *buf, size_t len) {
 //  BiscuitAudioMic — AFE-processed capture published to ESPHome
 // ===========================================================================
 
-void BiscuitAudioMic::setup() { this->audio_stream_info_ = this->parent_->stream_info(); }
+void BiscuitAudioMic::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
 
 void BiscuitAudioMic::start() {
   if (this->running_)
@@ -223,7 +243,7 @@ void BiscuitAudioMic::stop() {
 }
 
 void BiscuitAudioMic::capture_thread_main() {
-  auto info = this->parent_->stream_info();
+  auto info = this->parent_->capture_info();
   // One mixer block for micAsr is 800 samples (50 ms); size the read buffer to it.
   const size_t block = info.frames_to_bytes(800);
   std::vector<uint8_t> buf(block, 0);
@@ -240,63 +260,176 @@ void BiscuitAudioMic::capture_thread_main() {
 }
 
 // ===========================================================================
-//  BiscuitAudioSpeaker — ring buffer drained into the mixer's Music stream
+//  BiscuitSpeaker — OEM Music stream speaker (mixer output)
 // ===========================================================================
 
-void BiscuitAudioSpeaker::setup() {
-  this->audio_stream_info_ = this->parent_->stream_info();
-  // ~8 s of 16 kHz mono s16 (256 KB) of headroom.
-  this->ring_.resize(this->audio_stream_info_.ms_to_bytes(8000));
-}
-
-void BiscuitAudioSpeaker::start() {
+void BiscuitSpeaker::start() {
   if (this->state_ == speaker::STATE_RUNNING)
     return;
-  if (!this->parent_->playback_is_open() && !this->parent_->playback_open()) {
-    ESP_LOGE(AUDIO_TAG, "speaker: cannot open playback stream");
-    return;
+  this->start_requested_ = true;
+  App.wake_loop_threadsafe();
+}
+
+void BiscuitSpeaker::loop() {
+  if (this->start_requested_.exchange(false)) {
+    if (this->state_ != speaker::STATE_RUNNING)
+      this->do_start_();
   }
+  if (this->stop_requested_.exchange(false)) {
+    if (this->state_ != speaker::STATE_STOPPED)
+      this->do_stop_();
+  }
+}
+
+void BiscuitSpeaker::set_volume(float volume) {
+  Speaker::set_volume(volume);
+  this->parent_->set_master_volume(volume);
+}
+
+void BiscuitSpeaker::stop() {
+  if (this->state_ == speaker::STATE_STOPPED)
+    return;
+  this->stop_requested_ = true;
+  App.wake_loop_threadsafe();
+}
+
+static inline uint64_t ring_now_us() {
+  return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void BiscuitSpeaker::do_start_() {
   this->state_ = speaker::STATE_RUNNING;
-  if (!this->drain_running_) {
-    this->drain_running_ = true;
-    this->drain_thread_ = std::thread(&BiscuitAudioSpeaker::drain_thread_main, this);
-  }
-  ESP_LOGI(AUDIO_TAG, "speaker running");
+  this->parent_->playback_open();
+  this->play_finish_us_ = 0;
+  this->writer_running_ = true;
+  this->writer_thread_ = std::thread(&BiscuitSpeaker::writer_thread_main_, this);
+  ESP_LOGI(AUDIO_TAG, "music stream running");
 }
 
-void BiscuitAudioSpeaker::stop() {
-  if (this->state_ != speaker::STATE_RUNNING)
-    return;
+void BiscuitSpeaker::do_stop_() {
   this->state_ = speaker::STATE_STOPPED;
-  if (this->drain_running_) {
-    {
-      std::lock_guard<std::mutex> lock(this->ring_mu_);
-      this->drain_stop_ = true;
-    }
-    this->ring_cv_.notify_all();
-    if (this->drain_thread_.joinable())
-      this->drain_thread_.join();
-    this->drain_running_ = false;
-    this->drain_stop_ = false;
-  }
-  this->parent_->playback_close();
-  ESP_LOGI(AUDIO_TAG, "speaker stopped");
-}
-
-void BiscuitAudioSpeaker::finish() {
-  // Drain the ring before closing: let queued audio play out.
-  if (this->drain_running_) {
-    this->wait_until_ring_empty_();
-  }
-  this->stop();
-}
-
-size_t BiscuitAudioSpeaker::play(const uint8_t *data, size_t length) {
-  if (this->state_ != speaker::STATE_RUNNING)
-    return 0;
-  size_t written = 0;
+  this->writer_running_ = false;
+  this->ring_cv_.notify_all();
+  if (this->writer_thread_.joinable())
+    this->writer_thread_.join();
   {
     std::lock_guard<std::mutex> lock(this->ring_mu_);
+    this->ring_head_ = this->ring_tail_ = this->ring_used_ = 0;
+  }
+  this->parent_->playback_close();
+  ESP_LOGI(AUDIO_TAG, "music stream stopped");
+}
+
+void BiscuitSpeaker::finish() { this->do_stop_(); }
+
+void BiscuitSpeaker::ensure_ring_() {
+  size_t want = 0;
+  if (this->audio_stream_info_.get_sample_rate() > 0) {
+    // ~1 s of 48 kHz stereo: enough for the mixer's buffer_duration (100 ms
+    // default) plus headroom for burst writes.
+    want = this->audio_stream_info_.ms_to_bytes(1000);
+  }
+  if (want == 0)
+    want = 32 * 1024;
+  std::lock_guard<std::mutex> lock(this->ring_mu_);
+  if (this->ring_.size() != want) {
+    this->ring_.assign(want, 0);
+    this->ring_head_ = this->ring_tail_ = this->ring_used_ = 0;
+  }
+}
+
+void BiscuitSpeaker::writer_thread_main_() {
+  // Read 10 ms chunks (1920 bytes) from the ring and accumulate into a
+  // 9600-byte OEM block (50 ms at 48 kHz stereo s16). A partial block is
+  // zero-padded on starvation so the OEM stream keeps real-time pace.
+  const size_t block_size = 9600;
+  const size_t chunk_size = 1920;
+  std::vector<uint8_t> block(block_size);
+  size_t block_offset = 0;
+  while (this->writer_running_) {
+    size_t to_read = 0;
+    {
+      std::unique_lock<std::mutex> lock(this->ring_mu_);
+      this->ring_cv_.wait_for(lock, std::chrono::milliseconds(10), [this, chunk_size]() {
+        return this->ring_used_ >= chunk_size || !this->writer_running_;
+      });
+      if (!this->writer_running_)
+        break;
+      size_t space = block_size - block_offset;
+      size_t want = chunk_size < space ? chunk_size : space;
+      to_read = this->ring_used_ < want ? this->ring_used_ : want;
+      for (size_t i = 0; i < to_read; i++) {
+        block[block_offset + i] = this->ring_[this->ring_head_];
+        this->ring_head_ = (this->ring_head_ + 1) % this->ring_.size();
+      }
+      this->ring_used_ -= to_read;
+      block_offset += to_read;
+    }
+    this->ring_cv_.notify_one();
+
+    if (block_offset < block_size) {
+      if (to_read == 0) {
+        memset(block.data() + block_offset, 0, block_size - block_offset);
+        block_offset = block_size;
+      } else {
+        continue;
+      }
+    }
+    // Write with poll-retry.
+    size_t block_written = 0;
+    while (block_written < block_size && this->writer_running_) {
+      size_t written = this->parent_->playback_write(block.data() + block_written, block_size - block_written);
+      if (written == 0) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+        continue;
+      }
+      block_written += written;
+    }
+
+    // Report playback progress with COMPLETION-TIME semantics: the mixer
+    // paces block consumption at real time, so on a deadline schedule block k
+    // finishes playing one block-duration after block k-1. Each block is
+    // reported at the time its audio actually leaves the speaker, not at
+    // submit time — submit-time reporting collapses the sync task's
+    // buffered-frames accounting and causes hard-sync chop.
+    {
+      const size_t bytes_per_frame = this->get_audio_stream_info().frames_to_bytes(1);
+      if (bytes_per_frame > 0 && block_written >= bytes_per_frame) {
+        const uint32_t frames = (uint32_t) (block_written / bytes_per_frame);
+        const int64_t dur_us = this->get_audio_stream_info().frames_to_microseconds(frames);
+        const int64_t now = ring_now_us();
+        if (this->play_finish_us_ == 0) {
+          // First block: playback begins now.
+          this->play_finish_us_ = now + dur_us;
+        } else {
+          this->play_finish_us_ += dur_us;
+          // Mixer stall pushed the schedule too far into the past: resnap to
+          // the present rather than chase a growing backlog.
+          if (this->play_finish_us_ < now - 200000)
+            this->play_finish_us_ = now + dur_us;
+        }
+        this->notify_frames_played(frames, this->play_finish_us_);
+      }
+    }
+
+    if (!this->writer_running_)
+      break;
+    block_offset = 0;
+  }
+}
+
+size_t BiscuitSpeaker::play(const uint8_t *data, size_t length) {
+  if (this->state_ != speaker::STATE_RUNNING)
+    this->start();
+  this->ensure_ring_();
+  size_t written = 0;
+  {
+    std::unique_lock<std::mutex> lock(this->ring_mu_);
+    // Block until the whole write fits (backpressure); wake early if the
+    // writer stops (stream ending) so the caller cannot hang.
+    this->ring_cv_.wait(
+        lock, [this, length]() { return (this->ring_.size() - this->ring_used_) >= length || !this->writer_running_; });
     size_t free = this->ring_.size() - this->ring_used_;
     size_t n = length < free ? length : free;
     for (size_t i = 0; i < n; i++) {
@@ -306,39 +439,14 @@ size_t BiscuitAudioSpeaker::play(const uint8_t *data, size_t length) {
     this->ring_used_ += n;
     written = n;
   }
-  this->ring_cv_.notify_one();
+  if (written > 0)
+    this->ring_cv_.notify_one();
   return written;
 }
 
-bool BiscuitAudioSpeaker::has_buffered_data() const {
+bool BiscuitSpeaker::has_buffered_data() const {
   std::lock_guard<std::mutex> lock(this->ring_mu_);
   return this->ring_used_ > 0;
-}
-
-void BiscuitAudioSpeaker::wait_until_ring_empty_() {
-  std::unique_lock<std::mutex> lock(this->ring_mu_);
-  this->ring_cv_.wait(lock, [this]() { return this->ring_used_ == 0 || this->drain_stop_; });
-}
-
-void BiscuitAudioSpeaker::drain_thread_main() {
-  std::vector<uint8_t> chunk(this->audio_stream_info_.ms_to_bytes(50));
-  std::unique_lock<std::mutex> lock(this->ring_mu_);
-  while (true) {
-    this->ring_cv_.wait(lock, [this]() { return this->ring_used_ > 0 || this->drain_stop_; });
-    if (this->drain_stop_ && this->ring_used_ == 0)
-      break;
-    size_t n = this->ring_used_;
-    if (n > chunk.size())
-      n = chunk.size();
-    for (size_t i = 0; i < n; i++)
-      chunk[i] = this->ring_[this->ring_head_];
-    this->ring_head_ = (this->ring_head_ + n) % this->ring_.size();
-    this->ring_used_ -= n;
-    lock.unlock();
-    // Blocking write paces to real time (the mixer waits for a free slot).
-    (void) this->parent_->playback_write(chunk.data(), n);
-    lock.lock();
-  }
 }
 
 }  // namespace esphome::biscuit

@@ -56,6 +56,31 @@ def ensure_tools(py: Path) -> None:
     marker.write_text(stamp)
 
 
+def ensure_submodules() -> None:
+    # Pinned third-party checkouts under external_components/host_compat/deps/
+    status = subprocess.run(
+        ["git", "submodule", "status", "--recursive"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    if any(line and line[0] != " " for line in status.splitlines()):
+        print("bootstrap: initializing git submodules (host_deps/deps/)")
+        subprocess.run(
+            ["git", "submodule", "update", "--init", "--recursive"], check=True
+        )
+        status = subprocess.run(
+            ["git", "submodule", "status", "--recursive"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    for line in status.splitlines():
+        if line and line[0] != " ":
+            fail(f"submodule not at its pinned commit: {line.strip()}")
+    print("bootstrap: submodules at their pinned commits")
+
+
 def ensure_artifacts(py: Path) -> None:
     print("bootstrap: verifying binary artifacts (manifest.yaml)")
     # artifacts.py prints its own error lines; don't stack a traceback on top
@@ -69,6 +94,7 @@ def main() -> None:
     os.chdir(REPO)
     check_python()
     py = ensure_venv()
+    ensure_submodules()
     ensure_tools(py)
     ensure_artifacts(py)
     print("bootstrap: done")

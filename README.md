@@ -16,7 +16,7 @@ pipeline intact.
 Prerequisites: **Linux x86_64, Python 3.12+** (3.13 in the working
 environment; ESPHome requires `<3.16`), **`unzip`** (Info-ZIP; packaged as
 `unzip` in most distributions), and network access (pip + the ~700 MB NDK
-download).
+download + the ffmpeg source tarball).
 The toolchain, ninja, and formatters all come from the pinned venv.
 
 ```sh
@@ -40,9 +40,9 @@ The pieces, if you want to call them individually:
 
 | Script | Does |
 |---|---|
-| `scripts/bootstrap.py` | Set up the project's build dependencies (safe to re-run, stdlib-only): `.venv` with the pinned tools (`tools-requirements.txt`: ESPHome + formatters), then `scripts/artifacts.py` (NDK download + verification). |
+| `scripts/bootstrap.py` | Set up the project's build dependencies (safe to re-run, stdlib-only): `.venv` with the pinned tools (`tools-requirements.txt`: ESPHome + formatters), then `scripts/artifacts.py` (NDK download + verification, static ffmpeg build). |
 | `scripts/env.sh` | **Source it** (`. scripts/env.sh`): activates the venv and exports `CC`/`CXX`/`AR`/`OBJDUMP`/`READELF` (+`NDK_TOOLCHAIN`) at the NDK toolchain — what makes `esphome compile` cross-compile for the unit. Refuses to run before `scripts/bootstrap.py` has completed. |
-| `scripts/artifacts.py` | Downloads/verifies the binary artifacts pinned in `manifest.yaml` (the NDK today; wake models at M5) into `build/`. Verifies size + sha256 before use. |
+| `scripts/artifacts.py` | Downloads/verifies the binary artifacts pinned in `manifest.yaml` (the NDK; plus builds the minimal static ffmpeg from a pinned source tarball; wake models at M5) into `build/`. Verifies size + sha256 before use. |
 | `scripts/build` | Compile `dot.yaml` (toolchain mechanism: `docs/M0.md` §2) and copy the ELF to `build/dot/dot`. Requires the set up environment (bootstrap run, `scripts/env.sh` sourced); fails if not. |
 | `scripts/format` | Enforces ESPHome's formatting rules: ruff (lint + format), clang-format (the repo's `.clang-format`), yamllint. Tools come from PATH — `source scripts/env.sh` first. Run before committing. |
 
@@ -59,6 +59,7 @@ SSIDs work), then start the node:
 ```sh
 biscuit/provision.sh <ssid> <psk> [--hidden]
 adb push build/dot/dot /data/local/tmp/dot
+adb push build/ffmpeg-pkg/bin/ffmpeg /data/local/tmp/ffmpeg   # for audio_ffmpeg URL playback
 adb push biscuit/start_node.sh /data/local/tmp/ && adb shell sh /data/local/tmp/start_node.sh
 ```
 
@@ -96,7 +97,8 @@ external_components/            device-specific components (incl. overrides
                                 external_components/README.md)
 biscuit/                        device layer (provisioning + node start,
                                 docs/M2.5.md; install/config at M8)
-deps/                           third-party source as pinned git submodules
+external_components/host_compat/deps/
+                                third-party source as pinned git submodules
 docs/                           one file per milestone (M0.md … M9.md)
 build/  models/  references/    local state / artifacts — gitignored
 secrets.yaml                    ESPHome secrets (api key, M1) — gitignored
@@ -114,3 +116,6 @@ true stock-boot acceptance passed; the user's Wi-Fi + HA entity check is
 the remaining gate item — `docs/M2.5.md`.
 M3 (OEM audio pipeline: capture + playback, daemon as the sole AFE consumer)
 complete — `docs/M3.md`.
+M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
+complete, gate pending on the user-side acceptance tests (MA end-to-end,
+HA play/pause/volume/stop) — `docs/M4.md`.

@@ -1,0 +1,12 @@
+{
+  "name": "esp-audio-libs",
+  "version": "4.1.0",
+  "build": {
+    "srcDir": "../../deps/esp-audio-libs/src",
+    "includeDir": "../../deps/esp-audio-libs/include",
+    "srcFilter": "+<*> -<dsp/*.S>",
+    "flags": [
+      "-O2"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-# Binary-artifact integrity manifest (PLAN.md §3, §6 M0).
+# Binary-artifact integrity manifest
 #
 # Binary artifacts are never committed or delivered: scripts/artifacts.py
 # downloads them at setup time and verifies size + sha256 against this file
@@ -12,7 +12,7 @@
 #     size:     exact byte size
 #     sha256:   sha256 of the downloaded file
 #     sha1:     optional — the publisher's official checksum (cross-check)
-#     kind:     unpack-ndk | binary
+#     kind:     unpack-ndk | binary | build-ffmpeg
 
 android-ndk:
   version: "r30 (30.0.16248370, LTS)"
@@ -21,3 +21,10 @@ android-ndk:
   sha1: "5107f898313790e449e87eee2183d9a20602dee9"
   sha256: "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"
   kind: unpack-ndk
+
+ffmpeg:
+  version: "9.1"
+  url: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+  size: 12557532
+  sha256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  kind: build-ffmpeg
