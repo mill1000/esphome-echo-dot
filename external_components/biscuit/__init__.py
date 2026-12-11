@@ -23,6 +23,9 @@ entities.
 """
 
 import esphome.codegen as cg
+
+# Import the keyframe effect submodule so it registers into EFFECTS_REGISTRY.
+from esphome.components.biscuit import keyframe_effect  # noqa: F401
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_DURATION, CONF_ID
 from esphome.core import CoroPriority, coroutine_with_priority
@@ -44,11 +47,9 @@ _DEFAULT_AUDIO_CONFIG = {
 
 
 # OEM audio pipeline options — all default to the device's AFE/mixer values.
-# Capture (micAsr) is fixed at 16 kHz mono s16 by the AFE and is not
-# configurable; the playback (Music) stream runs at the speaker output bus's
-# native 48 kHz stereo s16 by default (the drain converts the 16 kHz mono TTS
-# ring to it on the way out). buffer_duration caps how deep the OEM playback
-# buffer is allowed to run — see BiscuitAudioComponent::set_buffer_duration.
+# Capture (micAsr) is fixed at 16 kHz mono s16 and is not configurable
+# Playback (Music) stream runs at 48 kHz stereo s16 by default
+# buffer_duration caps how deep the OEM playback buffer is allow to fill
 AUDIO_OPTIONS = cv.Schema(
     {
         cv.Optional(

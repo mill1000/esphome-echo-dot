@@ -120,12 +120,21 @@ M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
 complete, gate pending on the user-side acceptance tests (MA end-to-end,
 HA play/pause/volume/stop) — `docs/M4.md`.
 M5 (microWakeWord: on-device wake word, VPE-equivalent) implemented — wake
-word detection verified on the unit; gate pending on the acceptance tests +
-the M4-carried AEC residual — `docs/M5.md`.
+word detection verified on the unit; gate pending on the acceptance tests;
+the M4-carried AEC residual was resolved at M7 (`docs/M7.md` §5) —
+`docs/M5.md`.
 M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
 "Alexa" wake word fires on-device and the engine select verified live in HA;
-gate pending on user approval — `docs/M6.md`.
+acceptance met — `docs/M6.md`.
+M6.5 (house-keeping: OEM ABI headers + FreeRTOS shim split) complete —
+`docs/M6.5.md`.
 M7 (HA voice turn: voice assistant, announcement pipeline, ducking, OEM
 playback-buffer depth cap + flush) implemented — the full voice path runs
 on-device (wake → HA → TTS heard on the speaker) with ~300 ms playback
-latency; gate pending on the user acceptance tests — `docs/M7.md`.
+latency; acceptance met on user testing (the mute-coherence test was skipped
+at user discretion) — `docs/M7.md`.
+M7.5 (polish: ring animations, volume & mute indication) implemented — the
+ring is addressable, the state animations are data-driven `keyframe` effects
+defined in YAML, and the volume / mute / boot indication plus the boot
+watchdog are in; verified on the unit; gate pending on user approval —
+`docs/M7.5.md`.

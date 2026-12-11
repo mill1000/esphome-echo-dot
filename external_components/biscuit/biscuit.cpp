@@ -98,10 +98,10 @@ void BiscuitComponent::dump_config() {
 }
 
 void BiscuitComponent::loop() {
-  // Latch correction read: the privacy sysfs file lags the evdev event by
-  // ~2-3 s. A few seconds after a toggle, re-read once settled and adopt the
-  // file's value if it disagrees with the tracked state (covers a file that
-  // was already ahead at boot, or a press we missed).
+  // Latch correction read: the privacy sysfs file lags the evdev event. A few
+  // seconds after a toggle, re-read once settled and adopt the file's value if
+  // it disagrees with the tracked state (covers a file that was already ahead
+  // at boot, or a press we missed).
   if (this->latch_correct_pending_ && millis() >= this->latch_correct_at_) {
     this->latch_correct_pending_ = false;
     bool latched = this->privacy_state_read();
@@ -154,11 +154,13 @@ void BiscuitComponent::loop() {
 
 void BiscuitComponent::latch_toggled() {
   this->latch_state_ = !this->latch_state_;
-  this->allow_mic_set(!this->latch_state_);
-  // On a hardware press the kpd driver lights/extinguishes the latch LED
-  // itself (and updates privacy_brightness) before the event is emitted.
+  // Publish the mute switch right away
   if (this->mute_switch_ != nullptr)
     this->mute_switch_->publish_state(this->latch_state_);
+  // Enable/disable the mic
+  bool mic_ok = this->allow_mic_set(!this->latch_state_);
+  if (!mic_ok)
+    ESP_LOGE(TAG, "button mute: allow_mic_set failed -- audiod capture gate may still be open");
   // Let the privacy file settle before the correction read.
   this->latch_correct_pending_ = true;
   this->latch_correct_at_ = millis() + 3000;
@@ -199,38 +201,24 @@ bool BiscuitComponent::allow_mic_set(bool allowed) {
 bool BiscuitComponent::latch_engage() {
   if (this->latch_state_)
     return true;
-  // "cut": the driver reflects the engagement into privacy_state ~300 ms
-  // after the write; poll for it. No key event is emitted on this path.
-  if (!sysfs_write_str(PRIVACY_CUT_PATH, "1"))
-    return false;
-  for (int i = 0; i < 10; i++) {
-    if (this->privacy_state_read()) {
-      this->latch_state_ = true;
-      this->latch_correct_pending_ = true;
-      this->latch_correct_at_ = millis() + 3000;
-      return true;
-    }
-    delay(100);
-  }
-  return false;
+  // Write the mic "cut". The driver reflects the engagement in privacy_state later.
+  bool ok = sysfs_write_str(PRIVACY_CUT_PATH, "1");
+  this->latch_state_ = true;
+  this->latch_correct_pending_ = true;
+  this->latch_correct_at_ = millis() + 3000;
+  return ok;
 }
 
 bool BiscuitComponent::latch_release() {
   if (!this->latch_state_)
     return true;
-  // "release": the 1-then-0 pair stands the privacy handler down.
-  if (!sysfs_write_str(PRIVACY_RELEASE_PATH, "1") || !sysfs_write_str(PRIVACY_RELEASE_PATH, "0"))
-    return false;
-  for (int i = 0; i < 10; i++) {
-    if (!this->privacy_state_read()) {
-      this->latch_state_ = false;
-      this->latch_correct_pending_ = true;
-      this->latch_correct_at_ = millis() + 3000;
-      return true;
-    }
-    delay(100);
-  }
-  return false;
+  // Release the mic "cut" with a 1-then-0 transition
+  bool ok = sysfs_write_str(PRIVACY_RELEASE_PATH, "1");
+  ok = sysfs_write_str(PRIVACY_RELEASE_PATH, "0") && ok;
+  this->latch_state_ = false;
+  this->latch_correct_pending_ = true;
+  this->latch_correct_at_ = millis() + 3000;
+  return ok;
 }
 
 bool BiscuitComponent::latch_set_brightness(int value) {
@@ -251,14 +239,6 @@ bool BiscuitComponent::ring_write_hex(const char *hex72) {
   char buf[80];
   int n = snprintf(buf, sizeof(buf), "%s\n", hex72);
   return (ssize_t) write(this->ring_fd_, buf, (size_t) n) == n;
-}
-
-bool BiscuitComponent::ring_write_rgb(uint8_t r, uint8_t g, uint8_t b) {
-  char hex[RING_SEGMENTS * 6 + 1];
-  char *p = hex;
-  for (int i = 0; i < RING_SEGMENTS; i++)
-    p += snprintf(p, 7, "%02x%02x%02x", r, g, b);
-  return this->ring_write_hex(hex);
 }
 
 int BiscuitComponent::open_input_device(const char *expected_name) {
@@ -450,21 +430,30 @@ void BiscuitComponent::evdev_thread_main() {
 // BiscuitRingLight
 // ---------------------------------------------------------------------------
 
-void BiscuitRingLight::update_state(light::LightState *state) {
-  // Fires on every current-values change, including the boot restore, which
-  // never reaches write_state. Cache so write_state can apply the color.
-  float r, g, b;
-  state->current_values_as_rgb(&r, &g, &b);
-  this->color_r_ = (uint8_t) (r * 255.0f + 0.5f);
-  this->color_g_ = (uint8_t) (g * 255.0f + 0.5f);
-  this->color_b_ = (uint8_t) (b * 255.0f + 0.5f);
+void BiscuitRingLight::setup() {
+  // One 3-byte RGB slot per segment, then one effect-data byte per segment
+  // (ESPHOME's addressable-light effect bookkeeping, e.g. twinkle).
+  this->buffer_.assign((size_t) RING_SEGMENTS * 4, 0);
+  this->internal_accessor_.color_data = this->buffer_.data();
+  this->internal_accessor_.effect_data = this->buffer_.data() + (size_t) RING_SEGMENTS * 3;
+  this->accessor_ = &this->internal_accessor_;
 }
 
+void BiscuitRingLight::clear_effect_data() { this->internal_accessor_.clear_effect_data(RING_SEGMENTS); }
+
 void BiscuitRingLight::write_state(light::LightState *state) {
-  if (this->controller_ == nullptr)
-    return;
-  this->controller_->ring_write_rgb(this->color_r_, this->color_g_, this->color_b_);
-  ESP_LOGD(TAG, "ring: %02x%02x%02x", this->color_r_, this->color_g_, this->color_b_);
+  // Latch the whole ring as one frame: 12 segments x #RRGGBB + newline.
+  // The raw levels are what the correction chain (brightness + gamma)
+  // produced — exactly what the IS31FL3236 wants.
+  char hex[RING_SEGMENTS * 6 + 1];
+  char *p = hex;
+  for (int i = 0; i < RING_SEGMENTS; i++) {
+    const Color c = this->get(i).get_raw();
+    p += snprintf(p, 7, "%02x%02x%02x", c.red, c.green, c.blue);
+  }
+  if (this->controller_ != nullptr)
+    this->controller_->ring_write_hex(hex);
+  this->mark_shown_();
 }
 
 // ---------------------------------------------------------------------------
@@ -489,20 +478,27 @@ void BiscuitMuteSwitch::write_state(bool state) {
     ok = this->controller_->latch_engage();
   else
     ok = this->controller_->latch_release();
-  if (ok && this->controller_->allow_mic_set(!state))
+  // Publish the mute switch state immediately
+  if (ok)
     this->publish_state(state);
+
+  // Enable/disable the mic
+  bool mic_ok = this->controller_->allow_mic_set(!state);
+  if (!mic_ok)
+    ESP_LOGE(TAG, "HA mute %d: allow_mic_set(%d) failed -- ring lit but audiod capture gate may still be open",
+             (int) state, (int) !state);
 }
 
 // ---------------------------------------------------------------------------
-// BiscuitLedBrightness
+// BiscuitPrivacyLedBrightness
 // ---------------------------------------------------------------------------
 
-void BiscuitLedBrightness::setup() {
+void BiscuitPrivacyLedBrightness::setup() {
   bool bright = this->controller_ != nullptr && this->controller_->latch_brightness_read();
   this->publish_state(bright);
 }
 
-void BiscuitLedBrightness::write_state(bool state) {
+void BiscuitPrivacyLedBrightness::write_state(bool state) {
   // HA -> device: set the latch LED intensity (full/dim). publish_state
   // dedupes, so the resync poll below can publish unconditionally.
   if (this->controller_ == nullptr)
@@ -511,13 +507,13 @@ void BiscuitLedBrightness::write_state(bool state) {
     this->publish_state(state);
 }
 
-void BiscuitLedBrightness::loop() {
+void BiscuitPrivacyLedBrightness::loop() {
   if (this->controller_ == nullptr)
     return;
   uint32_t now = millis();
   if (now < this->next_poll_)
     return;
-  this->next_poll_ = now + 2000;
+  this->next_poll_ = now + this->update_interval_;
   // Re-sync: the kpd driver rewrites the file on hardware latch presses.
   this->publish_state(this->controller_->latch_brightness_read());
 }
@@ -532,8 +528,29 @@ void BiscuitAuxSensor::loop() {
   uint32_t now = millis();
   if (now < this->next_poll_)
     return;
-  this->next_poll_ = now + 1000;
+  this->next_poll_ = now + this->update_interval_;
   this->publish_state(this->controller_->aux_plugged_read());
+}
+
+// ---------------------------------------------------------------------------
+// BiscuitPrivacySensor
+// ---------------------------------------------------------------------------
+
+void BiscuitPrivacySensor::setup() {
+  if (this->controller_ == nullptr)
+    return;
+  // Read the initial state
+  this->publish_initial_state(this->controller_->privacy_state_read());
+}
+
+void BiscuitPrivacySensor::loop() {
+  if (this->controller_ == nullptr)
+    return;
+  uint32_t now = millis();
+  if (now < this->next_poll_)
+    return;
+  this->next_poll_ = now + this->update_interval_;
+  this->publish_state(this->controller_->privacy_state_read());
 }
 
 }  // namespace esphome::biscuit

@@ -14,7 +14,7 @@
 #include "esphome/core/helpers.h"
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/components/light/light_output.h"
+#include "esphome/components/light/addressable_light.h"
 #include "esphome/components/switch/switch.h"
 
 namespace esphome::biscuit {
@@ -29,7 +29,7 @@ static const int RING_SEGMENTS = 12;
 static const char *const PRIVACY_STATE_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/state";
 /// "Cut": write 1 to ENGAGE the privacy latch from software. No key event
 /// is emitted on this path (verified; echolocal uses the same write).
-/// The driver reflects the engagement into privacy_state ~300 ms later.
+/// The driver reflects the engagement into privacy_state some time later.
 static const char *const PRIVACY_CUT_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/enable";
 /// "Release": write 1 then 0 to RELEASE the latch from software. The pair
 /// stands the privacy handler down (echolocal's documented sequence).
@@ -76,7 +76,7 @@ struct InputEvent {
 class BiscuitComponent;
 class BiscuitRingLight;
 class BiscuitMuteSwitch;
-class BiscuitLedBrightness;
+class BiscuitPrivacyLedBrightness;
 
 /// Central device controller.
 ///
@@ -92,7 +92,7 @@ class BiscuitLedBrightness;
 ///    normally syncs them, acebuttond, is stopped)
 ///  - the OEM master volume (audiod MainVolume via LIPC) is driven by the
 ///    media player's volume through the audio component
-///  - the ring is a plain RGB light
+///  - the ring is an addressable 12-segment RGB light (frame buffer)
 ///  - the aux jack is a binary sensor
 ///
 /// All entity state is published from the main loop; the evdev thread
@@ -104,14 +104,13 @@ class BiscuitComponent final : public Component {
   void set_action_key(binary_sensor::BinarySensor *s) { this->action_key_ = s; }
   void set_volume_up_key(binary_sensor::BinarySensor *s) { this->volume_up_key_ = s; }
   void set_volume_down_key(binary_sensor::BinarySensor *s) { this->volume_down_key_ = s; }
-  void set_led_brightness_switch(BiscuitLedBrightness *s) { this->led_brightness_ = s; }
+  void set_privacy_led_brightness_switch(BiscuitPrivacyLedBrightness *s) { this->privacy_led_brightness_ = s; }
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
   void setup() override;
   void loop() override;
   void dump_config() override;
 
-  bool ring_write_rgb(uint8_t r, uint8_t g, uint8_t b);
   bool ring_write_hex(const char *hex72);
 
   bool privacy_state_read();  // true = latch on (mic muted)
@@ -121,12 +120,11 @@ class BiscuitComponent final : public Component {
   bool allow_mic_read();      // cached value (updated by allow_mic_set / setup)
   bool allow_mic_read_raw();  // LIPC read, refreshes the cache
   bool allow_mic_set(bool allowed);
-  /// Engage the privacy latch from software (write enable=1, verify the
-  /// driver reflects it into privacy_state within ~1 s). No key event is
-  /// emitted on this path, so the tracked state is set, not toggled.
+  /// Engage the privacy latch from software (write 1 to the "cut" file).
+  // The driver reflects the engagement in privacy_state later.
+  // No key event is emitted on this path.
   bool latch_engage();
-  /// Release the privacy latch from software (shutdown_dialog_state 1 then
-  /// 0, verified the same way).
+  /// Release the privacy latch from software (shutdown_dialog_state 1 then 0).
   bool latch_release();
   /// Latch LED intensity while engaged: 0 = full, 1 = dim (the driver's
   /// own values; no effect while released).
@@ -136,8 +134,8 @@ class BiscuitComponent final : public Component {
   /// Tracked latch state (event-toggled, correction-read corrected).
   bool latch_tracked() const { return this->latch_state_; }
   /// Handle a physical latch press: flip the tracked latch state (the
-  /// privacy sysfs file lags the event by ~2-3 s, so the event's toggle
-  /// direction is the trustworthy source) and follow with AllowMic + entity.
+  /// privacy sysfs file lags the event, so the event's toggle direction is
+  /// the trustworthy source) and follow with AllowMic + entity.
   void latch_toggled();
   /// Effective mic mute: the hardware latch OR the audiod capture gate.
   bool mic_muted();
@@ -148,7 +146,7 @@ class BiscuitComponent final : public Component {
 
   BiscuitRingLight *ring_light_{nullptr};
   BiscuitMuteSwitch *mute_switch_{nullptr};
-  BiscuitLedBrightness *led_brightness_{nullptr};
+  BiscuitPrivacyLedBrightness *privacy_led_brightness_{nullptr};
   binary_sensor::BinarySensor *action_key_{nullptr};
   binary_sensor::BinarySensor *volume_up_key_{nullptr};
   binary_sensor::BinarySensor *volume_down_key_{nullptr};
@@ -174,18 +172,18 @@ class BiscuitComponent final : public Component {
   uint32_t latch_correct_at_{0};
   int volume_cache_{-1};
   /// Last known physical latch state; toggled immediately by evdev events
-  /// (the privacy sysfs file lags the event by ~2-3 s), corrected by a
-  /// settled re-read a few seconds after each press.
+  /// (the privacy sysfs file lags the event), corrected by a settled re-read
+  /// a few seconds after each press.
   bool latch_state_{false};
   /// Cached audiod AllowMic (the daemon is the sole writer; avoids a LIPC
   /// fork+exec on every state read).
   bool allow_mic_cache_{true};
 };
 
-/// LED ring light entity — a plain RGB light. The frame is written on
-/// state change; no state machine. What the ring shows is decided in the
-/// assistant layer (ESPHome automations drive the light entity).
-class BiscuitRingLight final : public light::LightOutput {
+/// LED ring light entity — an *addressable* RGB light: a 12-segment
+/// per-segment color buffer (ESPHome's ``AddressableLight``) that is
+/// latched to the IS31FL3236 as one whole-ring frame on every show.
+class BiscuitRingLight final : public light::AddressableLight {
  public:
   void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }
   light::LightTraits get_traits() override {
@@ -193,13 +191,21 @@ class BiscuitRingLight final : public light::LightOutput {
     traits.set_supported_color_modes({light::ColorMode::RGB});
     return traits;
   }
-  void update_state(light::LightState *state) override;
+
+  void setup() override;
+  int32_t size() const override { return RING_SEGMENTS; }
+  void clear_effect_data() override;
   void write_state(light::LightState *state) override;
 
  protected:
   BiscuitComponent *controller_{nullptr};
-  /// Last user-set color (cached in update_state, applied in write_state).
-  uint8_t color_r_{0}, color_g_{0}, color_b_{0};
+  /// Segment color + per-LED effect-data buffer (allocated in setup()):
+  /// 12 * 3 color bytes followed by 12 effect-data bytes.
+  std::vector<uint8_t> buffer_{};
+  /// Corrected accessor over the buffer: writes get the standard light
+  /// correction (brightness + gamma), reads for the hardware use the raw
+  /// (corrected) levels.
+  light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {0, 1, 2}, &this->correction_};
 };
 
 /// Mic-mute switch. Reflects the hardware latch state; turning it on from
@@ -221,9 +227,11 @@ class BiscuitMuteSwitch final : public switch_::Switch, public Component {
 /// Only meaningful while the latch is engaged (the LED is dark while
 /// released); the kpd driver rewrites the file on hardware presses, so the
 /// state is re-synced from the file at a low rate.
-class BiscuitLedBrightness final : public switch_::Switch, public Component {
+class BiscuitPrivacyLedBrightness final : public switch_::Switch, public Component {
  public:
   void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }
+  /// Re-sync cadence from the driver file (ms).
+  void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
   void loop() override;
@@ -233,18 +241,36 @@ class BiscuitLedBrightness final : public switch_::Switch, public Component {
 
   BiscuitComponent *controller_{nullptr};
   uint32_t next_poll_{0};
+  uint32_t update_interval_{2000};
 };
 
 /// 3.5mm jack plug detection (1 s poll of the accdet driver).
 class BiscuitAuxSensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }
+  void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void loop() override;
 
  protected:
   BiscuitComponent *controller_{nullptr};
   uint32_t next_poll_{0};
+  uint32_t update_interval_{1000};
+};
+
+/// Privacy-latch state (hardware mute), polled from the amz_privacy driver.
+class BiscuitPrivacySensor final : public binary_sensor::BinarySensor, public Component {
+ public:
+  void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }
+  void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
+  float get_setup_priority() const override { return setup_priority::DATA; }
+  void setup() override;
+  void loop() override;
+
+ protected:
+  BiscuitComponent *controller_{nullptr};
+  uint32_t next_poll_{0};
+  uint32_t update_interval_{50};
 };
 
 }  // namespace esphome::biscuit

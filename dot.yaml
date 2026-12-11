@@ -14,8 +14,12 @@ esphome:
     priority: 50
     then:
       - lambda: !lambda |-
-          const bool pryon_engine = id(wake_engine).current_option() == "pryon - Alexa";
+          const bool pryon_engine = id(wake_engine).current_option() == "pryon";
           if (pryon_engine) {
+            // Keep HA's active wake-word list honest: the mww model is not
+            // what runs on the pryon engine.
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->disable();
             id(pryon_wake).set_wake_words_runtime({"ALEXA"});
             id(pryon_wake).start();
           } else {
@@ -23,6 +27,18 @@ esphome:
               model->enable();
             id(mww).start();
           }
+
+      # Startup animation
+      - light.turn_on:
+          id: va_leds
+          effect: Rainbow
+
+      # Mask/restore the sensitivity select to match the engine just started
+      - script.execute: sync_sensitivity_to_engine
+
+      # Boot watchdog: the ring animates "connecting" while the daemon waits
+      # for HA.
+      - script.execute: boot_watchdog
 
 external_components:
   - source: external_components
@@ -65,19 +81,212 @@ biscuit:
     buffer_duration: 100ms
 
 light:
+  # Hardware LED ring
   - platform: biscuit
     biscuit_id: biscuit_device
     ring_light:
-      id: ring_light
-      name: LED Ring
+      id: ring_hw
+      internal: true
       # No fades: writes are applied immediately by the device layer.
       default_transition_length: 0s
-      restore_mode: RESTORE_DEFAULT_OFF
-      initial_state:
-        state: true
-        # Red at boot: not connected to HA yet (the error state).
-        # on_client_connected turns the ring blue (idle/ready).
-        color: 0xff0000
+
+  # User-facing "LED Ring" entity
+  # Holds the user's colour/brightness choice.
+  # The assistant animations run on the internal ring below
+  - platform: partition
+    name: LED Ring
+    id: led_ring
+    entity_category: config
+    icon: mdi:circle-outline
+    default_transition_length: 0s
+    restore_mode: RESTORE_DEFAULT_OFF
+    initial_state:
+      color: 0x0000ff
+      brightness: 50%
+    segments:
+      - id: ring_hw
+        from: 0
+        to: 11
+
+  # Internal assistant ring
+  # It shares the physical ring with led_ring so animations temporary overlay
+  - platform: partition
+    id: va_leds
+    internal: true
+    default_transition_length: 0s
+    segments:
+      - id: ring_hw
+        from: 0
+        to: 11
+    effects:
+      # Boot/connecting animation (on_boot until the first client connects).
+      - addressable_rainbow:
+          name: Rainbow
+          speed: 40
+          width: 8
+      # Listening spinner
+      - keyframe:
+          name: Spin
+          frames: &comet_frames
+            - time: 33ms
+              mask: "FF0000000000002A5580AAD4"
+            - time: 33ms
+              mask: "F4000000000000204A759FCA"
+            - time: 33ms
+              mask: "EA00000000000015406A95BF"
+            - time: 33ms
+              mask: "DF0000000000000B35608AB5"
+            - time: 33ms
+              mask: "D4FF0000000000002A5580AA"
+            - time: 33ms
+              mask: "CAF4000000000000204A759F"
+            - time: 33ms
+              mask: "BFEA00000000000015406A95"
+            - time: 33ms
+              mask: "B5DF0000000000000B35608A"
+            - time: 33ms
+              mask: "AAD4FF0000000000002A5580"
+            - time: 33ms
+              mask: "9FCAF4000000000000204A75"
+            - time: 33ms
+              mask: "95BFEA00000000000015406A"
+            - time: 33ms
+              mask: "8AB5DF0000000000000B3560"
+            - time: 33ms
+              mask: "80AAD4FF0000000000002A55"
+            - time: 33ms
+              mask: "759FCAF4000000000000204A"
+            - time: 33ms
+              mask: "6A95BFEA0000000000001540"
+            - time: 33ms
+              mask: "608AB5DF0000000000000B35"
+            - time: 33ms
+              mask: "5580AAD4FF0000000000002A"
+            - time: 33ms
+              mask: "4A759FCAF400000000000020"
+            - time: 33ms
+              mask: "406A95BFEA00000000000015"
+            - time: 33ms
+              mask: "35608AB5DF0000000000000B"
+            - time: 33ms
+              mask: "2A5580AAD4FF000000000000"
+            - time: 33ms
+              mask: "204A759FCAF4000000000000"
+            - time: 33ms
+              mask: "15406A95BFEA000000000000"
+            - time: 33ms
+              mask: "0B35608AB5DF000000000000"
+            - time: 33ms
+              mask: "002A5580AAD4FF0000000000"
+            - time: 33ms
+              mask: "00204A759FCAF40000000000"
+            - time: 33ms
+              mask: "0015406A95BFEA0000000000"
+            - time: 33ms
+              mask: "000B35608AB5DF0000000000"
+            - time: 33ms
+              mask: "00002A5580AAD4FF00000000"
+            - time: 33ms
+              mask: "0000204A759FCAF400000000"
+            - time: 33ms
+              mask: "000015406A95BFEA00000000"
+            - time: 33ms
+              mask: "00000B35608AB5DF00000000"
+            - time: 33ms
+              mask: "0000002A5580AAD4FF000000"
+            - time: 33ms
+              mask: "000000204A759FCAF4000000"
+            - time: 33ms
+              mask: "00000015406A95BFEA000000"
+            - time: 33ms
+              mask: "0000000B35608AB5DF000000"
+            - time: 33ms
+              mask: "000000002A5580AAD4FF0000"
+            - time: 33ms
+              mask: "00000000204A759FCAF40000"
+            - time: 33ms
+              mask: "0000000015406A95BFEA0000"
+            - time: 33ms
+              mask: "000000000B35608AB5DF0000"
+            - time: 33ms
+              mask: "00000000002A5580AAD4FF00"
+            - time: 33ms
+              mask: "0000000000204A759FCAF400"
+            - time: 33ms
+              mask: "000000000015406A95BFEA00"
+            - time: 33ms
+              mask: "00000000000B35608AB5DF00"
+            - time: 33ms
+              mask: "0000000000002A5580AAD4FF"
+            - time: 33ms
+              mask: "000000000000204A759FCAF4"
+            - time: 33ms
+              mask: "00000000000015406A95BFEA"
+            - time: 33ms
+              mask: "0000000000000B35608AB5DF"
+      # Responding spinner
+      - keyframe:
+          name: Spin Reverse
+          frames: *comet_frames
+          mirror: true
+      # Slow breathe (3 s cycle) -- the error ring's rhythm (`interpolate`
+      # glides between the two keyframes, wrapping back to the first).
+      - keyframe:
+          name: Breathe
+          interpolate: true
+          frames:
+            - time: 1500ms
+              mask: "141414141414141414141414"
+            - time: 1500ms
+              mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
+      # Fast breathe (1.5 s cycle) -- the thinking ring's rhythm.
+      - keyframe:
+          name: Breathe Fast
+          interpolate: true
+          frames:
+            - time: 750ms
+              mask: "141414141414141414141414"
+            - time: 750ms
+              mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
+      # Mute indication
+      - keyframe:
+          name: Mute
+          frames:
+            - time: 1000ms
+              colors: "FF0000000000000000FF0000000000000000FF0000000000000000FF0000000000000000"
+
+      # Volume indication: N of 12 segments lit at the current volume (the
+      # volume_indicator script shows it briefly on vol +/- presses).
+      - addressable_lambda:
+          name: Volume
+          update_interval: 100ms
+          lambda: |-
+            int n = (int) lroundf(id(dot_media_player).volume * 12.0f);
+            // Boundary flash: when the volume press could not move the level
+            // (already at the min/max edge in the pressed direction) the bar
+            // blinks instead of holding steady — "you are at the edge".
+            // MAX blinks the whole ring; MIN blinks a single segment.
+            bool show = true;
+            if (id(volume_blink))
+              // ~2 Hz square wave, starting on so the flash is visible the
+              // instant the key is pressed.
+              show = ((millis() - id(volume_flash_start)) % 500u) < 250u;
+            // Volume 0 draws nothing at rest, so the final "down" press reads
+            // as "now silent" instead of a dead key holding the last LED lit.
+            // The one exception is the min-edge flash: it blinks segment 11
+            // (the bar's origin, just left of the top) together with segment
+            // 10 — its neighbour on the opposite side, i.e. the other direction
+            // from the way the bar fills.
+            if (n < 1) {
+              for (int i = 0; i < 12; i++)
+                it[i] = (id(volume_blink) && show && (i == 10 || i == 11)) ? current_color : Color::BLACK;
+            } else {
+              // The bar's origin sits one segment left of the top: segment 0 is
+              // at the top and indices increase clockwise, so "left of top"
+              // is segment 11. The bar therefore covers {11, 0, 1, ..., n-2}.
+              for (int i = 0; i < 12; i++)
+                it[i] = (((i + 1) % 12) < n && show) ? current_color : Color::BLACK;
+            }
 
 switch:
   - platform: biscuit
@@ -86,14 +295,14 @@ switch:
       id: mic_mute
       name: Mute
       restore_state: none
-      # Terminate voice assistant activity if the mic gets muted
+      # Stop running VA if mute is enabled
       on_turn_on:
         - if:
             condition:
               voice_assistant.is_running:
             then:
               - voice_assistant.stop:
-    led_brightness:
+    privacy_led_brightness:
       name: Privacy LED Bright
       restore_state: none
 
@@ -120,15 +329,62 @@ binary_sensor:
                         id: start_assistant
                         ww: ""
     volume_up:
+      id: volume_up_key
       name: Volume Up Key
-      on_click:
-        - media_player.volume_up: dot_media_player
+      on_press:
+        # Capture the level before stepping
+        - lambda: 'id(volume_before) = id(dot_media_player).volume;'
+        # Step up one ring
+        - lambda: |-
+            int target = lroundf(id(dot_media_player).volume * 12.0f) + 1;
+            if (target > 12)
+              target = 12;
+            id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
+        - script.execute: volume_indicator
+        - script.execute: volume_hold_up
+      on_release:
+        - script.stop: volume_hold_up
     volume_down:
+      id: volume_down_key
       name: Volume Down Key
-      on_click:
-        - media_player.volume_down: dot_media_player
+      on_press:
+        # Capture the level before stepping
+        - lambda: 'id(volume_before) = id(dot_media_player).volume;'
+        # Step down one ring
+        - lambda: |-
+            int target = lroundf(id(dot_media_player).volume * 12.0f) - 1;
+            if (target < 0)
+              target = 0;
+            id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
+        - script.execute: volume_indicator
+        - script.execute: volume_hold_down
+      on_release:
+        - script.stop: volume_hold_down
     aux:
       name: Aux Plug
+    # Hardware latch state (mute)
+    privacy:
+      id: privacy_latch
+      internal: true
+      # Set LED ring to mute effect
+      on_press:
+        - lambda: !lambda |-
+            auto call = id(va_leds).turn_on();
+            auto lv = id(led_ring).current_values;
+            float b = lv.get_brightness();
+            call.set_state(true);
+            call.set_brightness(b > 0.2f ? b : 0.2f);
+            call.set_effect("Mute");
+            call.perform();
+      # Restore LED ring
+      on_release:
+        - if:
+            condition:
+              lambda: return id(va_in_error);
+            then:
+              - script.execute: ring_error
+            else:
+              - script.execute: ring_ready
 
 # Mic & speaker using the OEM audio pipeline
 microphone:
@@ -228,28 +484,32 @@ micro_wake_word:
               ww: !lambda return wake_word;
 
 select:
-  # Wake engine + word in a single select: each option pairs an engine with
-  # its wake word ("pryon - Alexa", "mww - Okay Nabu"). The option list is
-  # fixed on purpose — HA learns a select's options only at connection (in
-  # reply to its ListEntitiesRequest) and there is no device-initiated way to
-  # republish them, so it must not change at runtime (a state outside the
-  # list HA knows renders as "unknown"). Switching is live: the old engine is
-  # stopped first and we wait for it to be fully stopped — mww's stop is
-  # asynchronous (its task stops the shared microphone on exit), so starting
-  # the new engine immediately would race the mic teardown.
+  # Wake engine select: one option per engine. The wake word is NOT part of
+  # the option list — each engine has exactly one confirmed word (pryon:
+  # "Alexa", fixed by its OEM model set; mww: its model list, which the
+  # voice assistant surfaces to HA — HA's Assist pipeline wake-word UI lists
+  # the device's available wake words and enables/disables the mww models
+  # through on_set_configuration). The option list is fixed on purpose — HA
+  # learns a select's options only at connection (in reply to its
+  # ListEntitiesRequest) and there is no device-initiated way to republish
+  # them, so it must not change at runtime (a state outside the list HA knows
+  # renders as "unknown"). Switching is live: the old engine is stopped first
+  # and we wait for it to be fully stopped — mww's stop is asynchronous (its
+  # task stops the shared microphone on exit), so starting the new engine
+  # immediately would race the mic teardown.
   - platform: template
     name: "Wake Engine"
     id: wake_engine
     optimistic: true
     restore_value: true
-    initial_option: "pryon - Alexa"
+    initial_option: "pryon"
     entity_category: config
     options:
-      - "pryon - Alexa"
-      - "mww - Okay Nabu"
+      - "pryon"
+      - "mww"
     set_action:
       - lambda: !lambda |-
-          const bool pryon_engine = (x == "pryon - Alexa");
+          const bool pryon_engine = (x == "pryon");
           if (pryon_engine) {
             id(mww).stop();
           } else {
@@ -259,10 +519,14 @@ select:
           timeout: 5s
           condition:
             lambda: !lambda |-
-              return (x == "pryon - Alexa") ? !id(mww).is_running() : !id(pryon_wake).is_running();
+              return (x == "pryon") ? !id(mww).is_running() : !id(pryon_wake).is_running();
       - lambda: !lambda |-
-          const bool pryon_engine = (x == "pryon - Alexa");
+          const bool pryon_engine = (x == "pryon");
           if (pryon_engine) {
+            // Keep HA's active wake-word list honest: with pryon running the
+            // mww model is not an available word.
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->disable();
             id(pryon_wake).set_wake_words_runtime({"ALEXA"});
             id(pryon_wake).start();
           } else {
@@ -270,8 +534,14 @@ select:
               model->enable();
             id(mww).start();
           }
+      - script.execute: sync_sensitivity_to_engine
 
-  # Wake-word sensitivity
+  # Wake-word sensitivity. Masked on pryon: the OEM model has no sensitivity
+  # model, so a pick would do nothing — while pryon runs the
+  # select shows "n/a (pryon)" instead, the user's pick is remembered for mww,
+  # and any pick made under pryon snaps back to the masked state. ESPHome has
+  # no runtime entity-hiding, so masking is done through the (static) option
+  # list. The cutoff itself works on mww.
   - platform: template
     name: "Wake word sensitivity"
     id: wake_word_sensitivity
@@ -283,13 +553,33 @@ select:
       - Slightly sensitive
       - Moderately sensitive
       - Very sensitive
+      - "n/a (pryon)"
     on_value:
       - lambda: !lambda |-
+          const std::string sel = id(wake_word_sensitivity).current_option().str();
+          const bool pryon_engine = id(wake_engine).current_option() == "pryon";
+          if (sel == "n/a (pryon)") {
+            // The masked state is only valid while pryon runs. On mww it is
+            // a stray selection — restore the user's pick (re-fires this
+            // handler, which then applies it).
+            if (!pryon_engine)
+              id(wake_word_sensitivity).publish_state(id(mww_sensitivity_saved));
+            return;
+          }
+          if (pryon_engine) {
+            // Masked: remember the pick for mww and snap back to the masked
+            // state (the control would be a no-op on pryon).
+            id(mww_sensitivity_saved) = sel;
+            ESP_LOGI("mww", "Sensitivity '%s' saved for mww; masked while pryon runs",
+                     sel.c_str());
+            id(wake_word_sensitivity).publish_state("n/a (pryon)");
+            return;
+          }
+          // mww: the probability cutoff works — apply it.
           uint8_t cutoff;
-          const StringRef sensitivity = id(wake_word_sensitivity).current_option();
-          if (sensitivity == "Slightly sensitive") {
+          if (sel == "Slightly sensitive") {
             cutoff = 217;  // 0.85
-          } else if (sensitivity == "Very sensitive") {
+          } else if (sel == "Very sensitive") {
             cutoff = 143;  // 0.56
           } else {
             cutoff = 176;  // 0.69 (Moderately sensitive)
@@ -297,12 +587,13 @@ select:
           if (auto *model = id(mww).get_model_by_id("okay_nabu")) {
             model->set_probability_cutoff(cutoff);
             ESP_LOGD("mww", "Wake word sensitivity '%s' -> okay_nabu cutoff %u",
-                     sensitivity.c_str(), cutoff);
+                     sel.c_str(), cutoff);
           }
-          // pryon: the option name is looked up in the component's
-          // sensitivity_levels mapping. Stored for the next start() if pryon
-          // isn't running (no decoder to rebuild).
-          id(pryon_wake).set_sensitivity_level(sensitivity);
+          id(mww_sensitivity_saved) = sel;
+          // pryon wiring: the option name is looked up in the
+          // component's sensitivity_levels mapping; stored for the next
+          // start() if pryon isn't running (no decoder to rebuild).
+          id(pryon_wake).set_sensitivity_level(sel);
 
 sendspin:
   id: sendspin_hub
@@ -406,9 +697,12 @@ voice_assistant:
   auto_gain: 0dBFS
   volume_multiplier: 1.0
   on_client_connected:
-    - lambda: 'id(va_in_error) = false;'
+    - lambda: 'id(ha_connected) = true;'
+    # ring_ready stops the boot animation and, if the error state had taken
+    # the ring over, restores the user's setting (it also clears the flag).
     - script.execute: ring_ready
   on_client_disconnected:
+    - lambda: 'id(ha_connected) = false;'
     # HA unreachable: cancel anything in flight and show the error state.
     # The red ring stays until on_client_connected — abort_cleanup owns no
     # ring.
@@ -438,15 +732,16 @@ voice_assistant:
     - script.execute: ring_replying
     - script.execute: stop_word_on
   on_tts_start:
-    # The reply is speaking: purple ring + arm the stop word so "stop" cancels
-    # mid-reply. on_intent_progress also sets ring_replying on the streaming-TTS
-    # path; setting it here too covers the non-streaming path (idempotent).
+    # The reply is speaking: the respond animation + arm the stop word so
+    # "stop" cancels mid-reply. on_intent_progress also sets ring_replying on
+    # the streaming-TTS path; setting it here too covers the non-streaming
+    # path (idempotent).
     - script.execute: ring_replying
     - script.execute: stop_word_on
   on_end:
     # NB: HA sends RUN_END after an ERROR too, so this also runs on the error
-    # path — conversation_cleanup checks va_in_error and leaves the red ring
-    # to ring_error_timeout instead of overwriting it with blue.
+    # path — conversation_cleanup checks va_in_error and leaves the error ring
+    # to ring_error_timeout instead of taking the ring over.
     - script.execute: conversation_cleanup
   on_error:
     # Log the code: the component only ESP_LOGE:s the generic errors, the
@@ -464,74 +759,321 @@ voice_assistant:
             - lambda: return code != "duplicate_wake_up_detected";
             - lambda: return code != "stt-no-text-recognized";
         then:
-          - lambda: 'id(va_in_error) = true;'
+          # ring_error (via ring_error_timeout) owns the error flag: it saves
+          # the user's ring setting on first entry and takes the ring over.
           - script.execute: abort_cleanup
           - script.execute: ring_error_timeout
 
 globals:
-  # Set by on_error (non-ignored codes), cleared by a new turn, by the error
-  # ring timeout, or by HA reconnecting. While set, end-of-turn cleanup must
-  # not paint the ring blue over the error phase (HA sends RUN_END after
-  # ERROR too).
+  # Set by ring_error (which runs on on_error for non-ignored codes, on HA
+  # disconnect, and on unmute-while-disconnected), cleared by ring_ready
+  # (reconnect / error timeout / unmute-while-healthy) or a new turn. While
+  # set, end-of-turn cleanup must not take the ring over (HA sends RUN_END
+  # after ERROR too).
   - id: va_in_error
     type: bool
     initial_value: 'false'
+  # What the ring was showing before a brief indication (the volume bar)
+  # took over, so the indication can hand back. "None" = no effect.
+  - id: ring_prev_effect
+    type: std::string
+    initial_value: '"None"'
+  # Whether the assistant overlay (va_leds) was on before the volume bar took
+  # over: off means the ring was idle (the user's LED Ring), so the bar hands
+  # back there; on means resume the previous overlay effect.
+  - id: ring_was_overlay
+    type: bool
+    initial_value: 'false'
+  # Volume indicator: the media level before the last volume-key press (the
+  # key action is synchronous and clamping, so comparing before/after tells
+  # "moved" from "hit the edge"), whether the press hit the min/max edge (blink
+  # the bar), and when the blink started (so it begins on).
+  - id: volume_before
+    type: float
+    initial_value: '1.0'
+  - id: volume_blink
+    type: bool
+    initial_value: 'false'
+  - id: volume_flash_start
+    type: uint32_t
+    initial_value: '0'
+  # True from the first HA connection until it drops (the boot watchdog
+  # checks it).
+  - id: ha_connected
+    type: bool
+    initial_value: 'false'
+  # The user's wake-word sensitivity pick, remembered while the sensitivity
+  # select is masked on pryon (no sensitivity model) and
+  # restored on mww.
+  - id: mww_sensitivity_saved
+    type: std::string
+    initial_value: '"Slightly sensitive"'
 
 script:
-  # --- LED ring phases (solid colours; the biscuit ring is a plain RGB
-  # light — no per-segment effects) ----------------------------------------
+  # --- LED ring phases ------------------------------------------------------
+  # The assistant states are light effects on the internal ring (va_leds),
+  # coloured from the user's LED Ring setting — so they play even when the
+  # user switched the ring off, without forcing it on (the ring goes back to
+  # the user's setting when the turn ends). Only the error state mandates its
+  # own colour (red). Starting an effect that already runs does not restart
+  # it, so the state triggers are idempotent.
   - id: ring_ready
     then:
-      - light.turn_on:
-          id: ring_light
-          state: true
-          color: 0x0000ff  # blue: idle, waiting for a wake word
-          brightness: 100%
-          transition_length: 0s
+      # The error state is over (reconnect / timeout / unmute-while-healthy):
+      # clear the flag so end-of-turn cleanup takes the ring over again.
+      - lambda: 'id(va_in_error) = false;'
+      # While muted the mute indicator owns the ring. Re-assert it here rather
+      # than leaving whatever was up: a late client connect (or a boot that
+      # raced the mute) can otherwise strand the boot "connecting" rainbow over
+      # the mute indicator with nothing to clear it. Re-asserting is idempotent
+      # -- Mute is a static indicator, so restarting it is invisible. The check
+      # follows the hardware latch (privacy sensor), matching what drives the
+      # ring's mute indication -- not the intent-side Mute switch.
+      - if:
+          condition:
+            binary_sensor.is_on: privacy_latch
+          then:
+            - lambda: !lambda |-
+                auto call = id(va_leds).turn_on();
+                auto lv = id(led_ring).current_values;
+                float b = lv.get_brightness();
+                call.set_state(true);
+                call.set_brightness(b > 0.2f ? b : 0.2f);
+                call.set_effect("Mute");
+                call.perform();
+          else:
+            # Hand the ring back: stop the assistant overlay, then re-assert
+            # the user's setting — but only when the ring is ON; a ring the
+            # user left OFF stays OFF (the overlay must not force it on).
+            #
+            # A plain light.turn_off is enough to stop the overlay: the action
+            # emits set_state(false), and ESPHome auto-stops a running effect
+            # on an explicit turn-off (LightCall::validate_ "Auto turn off
+            # effect"). Do NOT add set_effect(0) here — a turn-off call that
+            # carries an effect is rejected ("cannot start effect when
+            # turning off"), which would clear the flag and leave the effect
+            # running over the shared ring.
+            - light.turn_off:
+                id: va_leds
+            - if:
+                condition:
+                  light.is_on: led_ring
+                then:
+                  - light.turn_on:
+                      id: led_ring
+  # Assistant animations run on the internal ring (va_leds) coloured from the
+  # user's LED Ring setting — so they play even when the user switched the ring
+  # off, without forcing it on. The ring returns to the user's setting when the
+  # turn ends (ring_ready).
   - id: ring_listening
     then:
-      - light.turn_on:
-          id: ring_light
-          state: true
-          color: 0x00ff00  # green: wake accepted / listening
-          brightness: 100%
-          transition_length: 0s
+      - lambda: !lambda |-
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          call.set_brightness(b > 0.2f ? b : 0.2f);
+          call.set_red(lv.get_red());
+          call.set_green(lv.get_green());
+          call.set_blue(lv.get_blue());
+          call.set_effect("Spin");
+          call.perform();
   - id: ring_thinking
     then:
-      - light.turn_on:
-          id: ring_light
-          state: true
-          color: 0xffa500  # orange: processing (STT end / intent)
-          brightness: 100%
-          transition_length: 0s
+      - lambda: !lambda |-
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          call.set_brightness(b > 0.2f ? b : 0.2f);
+          call.set_red(lv.get_red());
+          call.set_green(lv.get_green());
+          call.set_blue(lv.get_blue());
+          call.set_effect("Breathe Fast");
+          call.perform();
   - id: ring_replying
     then:
-      - light.turn_on:
-          id: ring_light
-          state: true
-          color: 0x8000ff  # purple: TTS reply
-          brightness: 100%
-          transition_length: 0s
+      - lambda: !lambda |-
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          call.set_brightness(b > 0.2f ? b : 0.2f);
+          call.set_red(lv.get_red());
+          call.set_green(lv.get_green());
+          call.set_blue(lv.get_blue());
+          call.set_effect("Spin Reverse");
+          call.perform();
   - id: ring_error
     then:
-      - light.turn_on:
-          id: ring_light
-          state: true
-          color: 0xff0000  # red: error / HA unreachable
-          brightness: 100%
-          transition_length: 0s
+      # The error state mandates red (full brightness — it must be seen) as a
+      # breathing ring on the internal ring. The user's LED Ring setting is
+      # untouched (it lives on led_ring), so recovery is just ring_ready — no
+      # save/restore needed. Not saved: a restart must not restore the error
+      # colour over the user's setting.
+      - lambda: !lambda |-
+          id(va_in_error) = true;
+          auto call = id(va_leds).turn_on();
+          call.set_state(true);
+          call.set_red(1.0f);
+          call.set_green(0.0f);
+          call.set_blue(0.0f);
+          call.set_brightness(1.0f);
+          call.set_effect("Breathe");
+          call.set_publish(true);
+          call.set_save(false);
+          call.perform();
   - id: ring_error_timeout
     mode: restart
     then:
       - script.execute: ring_error
       - delay: 3s
-      - lambda: 'id(va_in_error) = false;'
       - if:
           condition:
             not:
               voice_assistant.is_running:
           then:
             - script.execute: ring_ready
+
+  # --- Boot watchdog ------------------------------------------------------------
+  # While the daemon waits for HA the ring runs the boot animation
+  # ("connecting"). If HA has not connected within the timeout, the waiting
+  # is over: show the error state (red breathing) instead of animating
+  # forever. A late connect still recovers via on_client_connected.
+  - id: boot_watchdog
+    mode: restart
+    then:
+      - delay: 60s
+      - if:
+          condition:
+            not:
+              lambda: return id(ha_connected);
+          then:
+            - script.execute: ring_error
+
+  # --- Brief indications ------------------------------------------------------
+  # Volume indication: show the current level on the ring (N of 12 segments
+  # lit, full ring at max), then hand back whatever the ring was showing
+  # before. A second press restarts the bar (mode: restart) and the bar
+  # tracks the level live; the hand-back remembers the pre-bar state, never
+  # the bar itself.
+  - id: volume_indicator
+    mode: restart
+    then:
+      - lambda: !lambda |-
+          // Remember what the ring was showing so the bar can hand back: if the
+          // assistant overlay (va_leds) was off the ring was idle (the user's
+          // LED Ring) and the bar returns there; otherwise resume the previous
+          // overlay effect (an assistant animation or the mute indicator).
+          const std::string cur = id(va_leds).get_effect_name().str();
+          // Snapshot the pre-bar state only on a FRESH press. A restart while
+          // the bar is still up (another key press) would otherwise record the
+          // bar itself as the "previous" state (ring_was_overlay=true), and the
+          // hand-back would then resume "None" -- leaving va_leds on with no
+          // effect running: a solid ring that never clears.
+          if (cur != "Volume") {
+            id(ring_was_overlay) = id(va_leds).remote_values.is_on();
+            id(ring_prev_effect) = cur;
+          }
+          // The volume-key action ran before this script and clamped the level:
+          // if the volume did not move, the press hit the min/max edge — blink
+          // the bar ("you are at the edge") instead of holding it steady.
+          id(volume_blink) =
+              fabsf(id(dot_media_player).volume - id(volume_before)) < 0.0001f;
+          id(volume_flash_start) = millis();
+      - lambda: !lambda |-
+          // Draw the bar on the internal ring, coloured from the user's LED Ring.
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          call.set_brightness(b > 0.2f ? b : 0.2f);
+          call.set_red(lv.get_red());
+          call.set_green(lv.get_green());
+          call.set_blue(lv.get_blue());
+          call.set_effect("Volume");
+          call.perform();
+      - delay: 2.5s
+      - lambda: 'id(volume_blink) = false;'
+      # Only hand back if the bar is STILL what the ring is showing. If a
+      # voice-assistant event (or ring_ready) took the ring over during the
+      # bar, the ring already reflects the current state, and resuming the
+      # effect captured at press time would stomp it — e.g. replay "Spin
+      # Reverse" after the reply ended and the VA went idle.
+      - if:
+          condition:
+            lambda: return id(va_leds).get_effect_name().str() == "Volume";
+          then:
+            - if:
+                condition:
+                  lambda: return id(ring_was_overlay);
+                then:
+                  - lambda: !lambda |-
+                      auto call = id(va_leds).turn_on();
+                      call.set_effect(id(ring_prev_effect));
+                      call.perform();
+                else:
+                  - script.execute: ring_ready
+
+  # --- Press-and-hold volume repeat -------------------------------------------
+  # One step already happened on press (in the key's on_press); these scripts
+  # add the repeat: after a 500 ms hold delay, step every 150 ms for as long as
+  # the key is down. on_release stops the script (the is_on condition is a
+  # second guard). mode: restart so a fresh press starts clean. The volume
+  # indicator is re-run each step; its snapshot guard (cur != "Volume") keeps
+  # the pre-bar state from being overwritten by the repeats.
+  - id: volume_hold_up
+    mode: restart
+    then:
+      - delay: 500ms
+      - while:
+          condition:
+            binary_sensor.is_on: volume_up_key
+          then:
+            - lambda: 'id(volume_before) = id(dot_media_player).volume;'
+            - lambda: |-
+                int target = lroundf(id(dot_media_player).volume * 12.0f) + 1;
+                if (target > 12)
+                  target = 12;
+                id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
+            - script.execute: volume_indicator
+            - delay: 150ms
+  - id: volume_hold_down
+    mode: restart
+    then:
+      - delay: 500ms
+      - while:
+          condition:
+            binary_sensor.is_on: volume_down_key
+          then:
+            - lambda: 'id(volume_before) = id(dot_media_player).volume;'
+            - lambda: |-
+                int target = lroundf(id(dot_media_player).volume * 12.0f) - 1;
+                if (target < 0)
+                  target = 0;
+                id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
+            - script.execute: volume_indicator
+            - delay: 150ms
+
+  # --- Sensitivity masking -------------------------------------------------------
+  # Mask/restore the wake-word sensitivity select to match the active engine:
+  # pryon's OEM model has no sensitivity model, so the
+  # control is masked ("n/a (pryon)") while pryon runs; the user's pick is
+  # remembered and restored on mww. publish_state re-fires the select's
+  # on_value, which applies a restored pick and ignores the masked state.
+  - id: sync_sensitivity_to_engine
+    then:
+      - lambda: !lambda |-
+          const bool pryon_engine = id(wake_engine).current_option() == "pryon";
+          const std::string sel = id(wake_word_sensitivity).current_option().str();
+          if (pryon_engine && sel != "n/a (pryon)") {
+            id(mww_sensitivity_saved) = sel;
+            ESP_LOGI("mww", "Sensitivity '%s' saved for mww; masked while pryon runs",
+                     sel.c_str());
+            id(wake_word_sensitivity).publish_state("n/a (pryon)");
+          } else if (!pryon_engine && sel == "n/a (pryon)") {
+            id(wake_word_sensitivity).publish_state(id(mww_sensitivity_saved));
+          }
 
   # --- Assistant control ---------------------------------------------------
   - id: start_assistant
