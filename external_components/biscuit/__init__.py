@@ -1,4 +1,4 @@
-"""Biscuit (Echo Dot Gen 2) device layer — M2.
+"""Biscuit (Echo Dot Gen 2) device layer.
 
 Root component: instantiates the shared ``BiscuitComponent`` controller.
 The entities live under their own domains as ``platform: biscuit``
@@ -14,7 +14,7 @@ platforms in this package's submodules:
 
 A *pure device layer*: exposes the hardware to ESPHome and glues nothing
 together. The assistant (VPE-style) layer is built on top of these
-entities. Full findings: docs/M2.md.
+entities.
 """
 
 import esphome.codegen as cg

@@ -6,8 +6,6 @@
   own state machine agree; audiod ``AllowMic`` follows both ways.
 - ``led_brightness`` — privacy latch LED intensity while engaged
   (ON = full, OFF = dim); re-synced from the driver file every 2 s.
-
-docs/M2.md §3.3, §3.4.
 """
 
 import esphome.codegen as cg

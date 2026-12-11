@@ -41,13 +41,13 @@ static const char *const PRIVACY_RELEASE_PATH = "/sys/devices/soc/10010000.keypa
 /// itself on hardware presses (before the input event is emitted).
 static const char *const PRIVACY_LED_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/privacy_brightness";
 /// WARNING: reading the sibling file power_button_state reboots the device
-/// (kernel hang -> SoC watchdog reset; verified systematically this
-/// milestone and documented in echolocal's source — docs/M2.md §3.2).
+/// (kernel hang -> SoC watchdog reset; verified, and noted in
+/// echolocal's source).
 /// Never read it.
 /// 3.5mm jack detection (1 = plugged).
 static const char *const ACCDET_PATH = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged";
 
-/// LIPC (local IPC) CLI tools — M2 dev form; final form calls LIPC directly (docs/M2.md).
+/// LIPC (local IPC) CLI tools — dev form; final form calls LIPC directly.
 static const char *const LIPC_SET = "/system/bin/lipc-set-prop";
 static const char *const LIPC_GET = "/system/bin/lipc-get-prop";
 static const char *const AUDIOD_SERVICE = "com.doppler.audiod";
@@ -82,7 +82,7 @@ class BiscuitVolume;
 
 /// Central device controller.
 ///
-/// M2 scope (revised): a *pure device layer*. It exposes the hardware to
+/// A *pure device layer*. It exposes the hardware to
 /// ESPHome and glues nothing together:
 ///  - the three momentary keys (action, volume up/down) are level
 ///    binary sensors (ON while the finger is down; OS autorepeat is
@@ -207,7 +207,7 @@ class BiscuitRingLight final : public light::LightOutput {
 
 /// Mic-mute switch. Reflects the hardware latch state; turning it on from
 /// HA gates capture in the OEM mixer via audiod ``AllowMic`` (the physical
-/// latch itself is button-only; full consistency is M3 — docs/M2.md).
+/// latch itself is button-only; full consistency deferred).
 class BiscuitMuteSwitch final : public switch_::Switch, public Component {
  public:
   void set_controller(BiscuitComponent *controller) { this->controller_ = controller; }

@@ -2,9 +2,8 @@
 
 ``volume`` — OEM volume (LIPC ``com.doppler.audiod MainVolume``, 0-100).
 A plain read/write: the volume keys are level sensors (binary_sensor
-platform) and the assistant layer decides what a press does. Temporary
-for M2 — folds into the Sendspin media player's volume at M4
-(docs/M2.md §4).
+platform) and the assistant layer decides what a press does. Temporary —
+folds into the Sendspin media player's volume.
 """
 
 import esphome.codegen as cg

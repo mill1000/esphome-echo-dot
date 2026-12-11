@@ -2,7 +2,7 @@
 
 A plain RGB light: state change -> uniform 12-segment #RRGGBB frame on
 the IS31FL3236 sysfs ``frame`` node. No state machine — what the ring
-shows is decided by the assistant layer (docs/M2.md §1.4).
+shows is decided by the assistant layer.
 """
 
 import esphome.codegen as cg

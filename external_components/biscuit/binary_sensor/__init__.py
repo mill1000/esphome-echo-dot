@@ -3,7 +3,7 @@
 - ``action`` / ``volume_up`` / ``volume_down`` — momentary keys as level
   sensors: ON while the finger is down, OFF on release, OS autorepeat
   dropped. ESPHome's on_press / on_release / on_click / on_double_click /
-  on_multi_click all work on that signal unmodified (docs/M2.md §2).
+  on_multi_click all work on that signal unmodified.
 - ``aux`` — 3.5 mm jack plug state (1 s poll of the accdet driver).
 """
 
