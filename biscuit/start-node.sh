@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Device side service start: stops the OEM services, and relaunches the daemon.
+# Dev launcher: stops the OEM services and relaunches a dev daemon from /data/local/tmp
 
 readonly DAEMON=/data/local/tmp/dot
 readonly DAEMON_NAME=dot
@@ -19,20 +19,20 @@ for arg in "$@"; do
 done
 
 # Check if device has booted
-[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Device not booted. Retry later." >&2; exit 1; }
+[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Device not booted." >&2; exit 1; }
 
 # Check if binary is present
-[ -x "$DAEMON" ] || { echo "ESPHome binary not present at $DAEMON. Copy binary to device first." >&2; exit 1; }
+[ -x "$DAEMON" ] || { echo "Daemon binary not present at $DAEMON." >&2; exit 1; }
 
-# Open the node's ports
-# 6053: ESPHome API   
-# 8928: Sendspin WS server
+# Open the dot's ports:
+#   6053: ESPHome API
+#   8928: Sendspin WS server
 for port in 6053 8928; do
   rule="INPUT -i wlan0 -p tcp --dport $port -j ACCEPT"
   iptables -C $rule 2>/dev/null || iptables -A $rule
 done
 
-# Stop the services
+# Stop the OEM services
 echo "Stopping OEM services: $SERVICES"
 for s in $SERVICES; do
   setprop ctl.stop "$s"
@@ -54,15 +54,14 @@ if [ "$ok" != 1 ]; then
   done
   exit 1
 fi
-echo "OEM services shutdown."
+echo "OEM services down."
 
-# Kill any existing daemon process
+# Stop the production boot service if installed
+setprop ctl.stop dot
+
+# Kill any existing daemon and stray ffmpeg children, and wait for them to exit
 pkill -l KILL "$DAEMON_NAME" 2>/dev/null || true
-
-# Kill any stray ffmpeg children
 pkill -l KILL ffmpeg 2>/dev/null || true
-
-# Wait for process to terminate
 for _ in $(seq 1 15); do
   [ -z "$(pidof "$DAEMON_NAME" 2>/dev/null)" ] && break
   sleep 1
@@ -73,17 +72,19 @@ if [ -n "$(pidof "$DAEMON_NAME" 2>/dev/null)" ]; then
 fi
 
 cd / || exit 1
+export ESPHOME_PREFDIR=$PREFSDIR
+export HOME=$PREFSDIR
+
 if [ "$FOREGROUND" = 1 ]; then
   # Foreground: run attached so the logs stream to this session and Ctrl-C
   # stops the daemon. Not detached, nothing written to the log file.
   echo "Running daemon in the foreground (Ctrl-C to stop)."
-  HOME=$PREFSDIR
   exec "$DAEMON"
 fi
 
 # Start the process in the background
 echo "Launching daemon: $DAEMON"
-HOME=$PREFSDIR nohup "$DAEMON" >"$LOG" 2>&1 </dev/null &
+nohup "$DAEMON" >"$LOG" 2>&1 </dev/null &
 
 sleep 3
 

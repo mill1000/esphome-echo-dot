@@ -1,6 +1,6 @@
 # Tooling pins (installed into .venv by scripts/bootstrap.py).
 #
-# ESPHome is pinned to the latest version available at M0 (PLAN.md §3) —
+# ESPHome is pinned to an exact version —
 # deliberately not a git submodule. The formatters are pinned to the exact
 # versions ESPHome 2026.11.2 enforces in its own CI
 # (esphome/esphome@2026.11.2 .pre-commit-config.yaml):

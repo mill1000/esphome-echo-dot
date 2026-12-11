@@ -3,17 +3,26 @@
 Device layer for the Echo Dot Gen 2 (`biscuit` / AEOBC / RS03QR):
 install artifacts, device-side layout, and setup material.
 
+**Install (M8):** `./install.sh <ssid> <psk> [--hidden] [--no-verify]` —
+pushes the artifacts, sets up Wi-Fi, reboots into the boot story, and
+reports the unit's IP. This is the only update path (no OTA); re-running
+it updates. On-device layout and the removal story: docs/M8.md §2.
+
 Contents:
 
-- `provision.sh` — dev Wi-Fi provisioning + API firewall port
-  (user-operated).
-- `start_node.sh` — the control handoff: stops the ten OEM
-  user-space services, verifies they are down, and launches the daemon,
-  handing the device to the satellite after any reboot.
-  Invoked after the boot completes:
-  `adb push biscuit/start_node.sh /data/local/tmp/ && adb shell sh /data/local/tmp/start_node.sh`
-  `--foreground` runs the daemon attached to the adb session (live logs,
-  dies with the session) — for debugging.
-
-Populated as the milestones progress — the daemon install path, the boot
-hook, and the installable artifact live here.
+- `install.sh` — the install CLI (host side).
+- `setup-wifi.sh` — Wi-Fi setup: run by `install.sh`, also usable standalone
+  (user-supplied credentials).
+- `start-node.sh` — dev launcher: stops the ten OEM user-space services and
+  launches a dev daemon from `/data/local/tmp`. With the M8 install present
+  it stops the production `dot` service first, so the two daemons never run
+  at once (docs/M8.md §9.1). `--foreground` runs the daemon attached to the
+  adb session (live logs, dies with the session) — for debugging.
+- `dot.rc` — init service definition → `/system/etc/init/dot.rc`
+  (pinned: init scans only that directory for `.rc` files).
+- `dot-start.sh` — device-side boot handoff + daemon launch; owns the
+  firewall INPUT chain (satellite ports in, OEM rules out) →
+  `/system/bin/dot/dot-start.sh`.
+- `led-stop.sh` — early LED stop: started by `dot.rc`'s trigger the moment
+  the OEM boot animation starts (docs/M8.md §5) →
+  `/system/bin/dot/led-stop.sh`.

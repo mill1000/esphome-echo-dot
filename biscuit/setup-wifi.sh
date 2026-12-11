@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Dev provisioning: Configure Wi-Fi on the device and open the ESPHome API port.
+# Wi-Fi setup: configure Wi-Fi on the device
 
 set -euo pipefail
 
 # Function to print usage
-usage() { echo "usage: provision.sh <ssid> <psk> [--hidden]" >&2; exit 2; }
+usage() { echo "usage: setup-wifi.sh <ssid> <psk> [--hidden]" >&2; exit 2; }
 
 # Print usage if no arguments given
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage
@@ -60,6 +60,7 @@ echo "Restarting wpa_supplicant"
 dev "setprop ctl.start wpa_supplicant"
 
 # Poll for WLAN up
+echo "Waiting for wpa_supplicant to run"
 state=""
 for _ in $(seq 1 90); do
   state=$( { dev "wpa_cli -i wlan0 status" || true; } 2>/dev/null | sed -n 's/^wpa_state=//p')
@@ -73,6 +74,7 @@ echo "Restarting dhcpcd-wlan0 and waiting for a lease"
 dev "setprop ctl.start dhcpcd-wlan0"
 
 # Wait for lease
+echo "Waiting for IP"
 ip=""
 for _ in $(seq 1 45); do
   ip=$( { dev "ifconfig wlan0" || true; } 2>/dev/null | sed -n 's/^[[:space:]]*inet addr:\([0-9.]*\).*/\1/p')

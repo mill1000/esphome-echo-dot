@@ -610,12 +610,12 @@ media_source:
   # ffmpeg media source for HTTP/HTTP streams
   - platform: audio_ffmpeg
     id: media_source_ffmpeg
-    ffmpeg_path: /data/local/tmp/ffmpeg
+    ffmpeg_path: /system/bin/dot/ffmpeg
 
   # ffmpeg source for the announcement pipeline
   - platform: audio_ffmpeg
     id: media_source_announce
-    ffmpeg_path: /data/local/tmp/ffmpeg
+    ffmpeg_path: /system/bin/dot/ffmpeg
 
 media_player:
   - platform: speaker_source

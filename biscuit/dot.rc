@@ -1,0 +1,23 @@
+# ESPHome Echo Dot service 
+service dot /system/bin/sh /system/bin/dot/dot-start.sh
+    user root
+    group root
+    # Start in adbd since init can't exec su directly then the service runcons into su
+    seclabel u:r:adbd:s0
+
+# Start ESPHome on boot complete
+on property:sys.boot_completed=1
+    start dot
+
+# Service to stop OEM boot animation
+service dot_led_stop /system/bin/sh /system/bin/dot/led-stop.sh
+    user root
+    group root
+    # Same adbd -> su transition as the dot service above
+    seclabel u:r:adbd:s0
+    oneshot
+    disabled
+
+# Stop animation on start
+on property:init.svc.boot2_anim_start=running
+    start dot_led_stop

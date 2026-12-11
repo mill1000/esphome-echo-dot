@@ -18,8 +18,8 @@ CONFIG_SCHEMA = (
     media_source.media_source_schema(AudioFFmpegMediaSource)
     .extend(
         {
-            # Device path to the pinned static ffmpeg binary.
-            cv.Optional(CONF_FFMPEG_PATH, default="/data/local/dot/ffmpeg"): cv.string,
+            # Device path to the pinned static ffmpeg binary
+            cv.Optional(CONF_FFMPEG_PATH, default="/system/bin/dot/ffmpeg"): cv.string,
             # Output format handed to the pipeline: the Music stream's native
             # 48 kHz stereo. ffmpeg resamples/downmixes any source format to it.
             cv.Optional(CONF_SAMPLE_RATE, default=48000): cv.int_range(
