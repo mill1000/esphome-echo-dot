@@ -214,7 +214,7 @@ artifact and verified on a fresh root.
   models/                         # wake word .tflite files — never committed (integrity-pinned, §6 M5)
   biscuit/                        # device layer (dev provisioning from M1; install/config at M8)
   scripts/                        # bootstrap / build / device tooling (§6)
-  docs/                           # one file per milestone (M0.md … M9.md): status + findings
+  docs/                           # one file per milestone (M0.md … M13.md): status + findings
   references/                     # gitignored references, toolchains, device libs for analysis, etc
 ```
 
@@ -680,6 +680,77 @@ runtime entity hiding.
 - Acceptance: mDNS discovery works (or the feasible path is defined and
   recorded) — **user approval**.
 
+### M10 — Speaker DSP switch
+
+**Goal:** expose the OEM speaker DSP as an HA `switch`, driven automatically by
+jack insertion and manually overridable.
+
+- **Exploration:** is the speaker DSP state controllable from user space at
+  all, and through what surface — the user suspects a sysfs exposure like the
+  mic privacy state; candidates to check are sysfs, LIPC props, and the mixer
+  API. Confirm how the OEM firmware disables the DSP when the 3.5mm jack is
+  inserted (jack detect itself already exists from M2) — find the evidence of
+  the OEM's own DSP-off behavior and replicate or drive it.
+- **Build:** a `switch` exposing the DSP state two-way (HA writes drive the
+  DSP; state reflects actual DSP state, including changes made by jack
+  insertion). Behavior: DSP auto-disables on jack insert, re-enables on
+  removal; the HA switch provides manual override. The exact precedence of
+  manual override vs. jack automation (sticky until jack removal, or re-synced
+  on every jack event) is settled at implementation and recorded in `docs/`.
+- **Acceptance:** the DSP state toggles from HA and the unit's behavior
+  measurably/audibly changes (verification method defined in exploration and
+  recorded); jack insert/removal drives the DSP automatically — **user
+  approval**.
+
+### M11 — HTTPS media streams (ffmpeg TLS)
+
+**Goal:** `audio_ffmpeg` streams over https — committed, not deferred (M4).
+
+- **Exploration/derivation:** two candidate paths, the agent's choice on
+  evidence: **(a)** dynamically link the ffmpeg build against the device's
+  on-device `libssl`/`libcrypto` (Fire OS 7.1-era — the agent verifies the
+  version and ABI compatibility), or **(b)** statically link a hash-pinned
+  OpenSSL/BoringSSL into the ffmpeg build (new entries in `manifest.yaml`,
+  verified by `scripts/artifacts.py` per §3).
+- **Acceptance:** an https stream URL plays end-to-end through the media
+  player; http streams keep working (no regression); the chosen path and
+  evidence recorded in `docs/` — **user approval**.
+
+### M12 — Sensor telemetry
+
+**Goal:** expose device health sensors to HA. **Wi-Fi RSSI is the priority
+item**; the rest is an explore-and-expose sweep.
+
+- **Exploration:** the agent enumerates what telemetry this unit actually
+  offers — Wi-Fi RSSI (driver/wpa_supplicant), CPU load, memory, SoC
+  temperature, and anything else discoverable — and records what is and isn't
+  available (known: the Dot Gen 2 has **no ambient light sensor**).
+- **Build:** RSSI as a live `sensor` entity; the agent exposes the sensible
+  subset of the discovered sensors (CPU load / memory / temperature are wanted
+  at low priority).
+- **Acceptance:** RSSI updates live in HA and reflects real signal change; the
+  additional sensors report sane values; findings recorded in `docs/` — **user
+  approval**.
+
+### M13 — Pryon sensitivity (exploration, conditional deliverable)
+
+**Goal:** dig deeper for a working Pryon sensitivity knob; wire it into HA if
+one exists.
+
+- **Exploration:** reverse-engineer `libpryon.so`, its configuration, and the
+  keyword model files for a hidden sensitivity/trigger-threshold parameter
+  (M6 wired sensitivity but found it inert on this model — docs/M6.md §5).
+  Determine definitively whether the model/library honors any sensitivity
+  control.
+- **Build (conditional):** if a working knob is found, expose it in HA —
+  replacing M7.5's static "n/a (pryon)" pseudo-option with a real per-engine
+  sensitivity control — and verify it changes pryon's firing behavior across
+  levels. If none exists, the deliverable is the documented evidence of the
+  dead end; no control ships.
+- **Acceptance:** either the sensitivity select works live and demonstrably
+  changes pryon behavior (**user verification**), or the exploration findings
+  are recorded conclusively — **user approval**.
+
 ---
 
 ## 7. Rules
@@ -743,6 +814,10 @@ runtime entity hiding.
 | M7 | voice turn end-to-end; all entities work |
 | M8 | CLI install + Wi-Fi config; fresh boot, zero manual steps; user adds by IP |
 | M9 | mDNS discovery works (or feasible path defined) |
+| M10 | DSP switch toggles from HA with audible/measurable effect; jack insert/removal drives DSP automatically |
+| M11 | https stream plays end-to-end; http streams unaffected |
+| M12 | RSSI live in HA and reflects signal change; additional sensors sane |
+| M13 | pryon sensitivity select works live (or conclusive dead-end findings) |
 
 **Every row above is a user-approval gate before the next milestone proceeds.**
 
