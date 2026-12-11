@@ -34,19 +34,28 @@ provisioning Wi-Fi, launching the daemon process — is in scope (§4).
 - **Two wake engines, runtime-selectable via an HA `select` entity** (no reboot):
   - `microWakeWord` — on-device inference like the VPE via Tflite. This engine
     is **feature-equivalent to the VPE**: wake word **and** stop wake word.
-  - OEM wake engine — Amazon's Pryon engine ("Alexa"/"Echo"/"Computer"). We get
-    whatever the OEM engine gives us — as-is, no guaranteed stop-wake-word parity.
-  - The wake word `select` is **engine-scoped**: its options depend on the
-    active engine (the agent decides how to express scoped options in ESPHome).
-  - The stop wake word is tied to the active engine: mww engine → mww `stop`
-    model; Pryon engine → the OEM stop keyword (whatever it gives us). Only the
-    active engine runs; the stop check is gated on playback so it only cancels
-    a reply.
+  - OEM wake engine — Amazon's Pryon engine. The device's confirmed keyword
+    model set (`/system/local/models/keyword/en-US/ALEXA`) provides **"Alexa"**;
+    the "Echo"/"Computer" keywords are not in it. We get whatever the OEM engine
+    gives us — as-is, no guaranteed stop-wake-word parity.
+  - The engine and its wake word are paired in **one consolidated `select`**
+    (`"pryon - Alexa"` / `"mww - Okay Nabu"`), not an engine-scoped word select:
+    HA learns a select's option list only at connection (it is the client's
+    `ListEntitiesRequest` that triggers it; there is no device-initiated
+    republish), so the option list must be static — runtime-swapped options
+    render "unknown" (docs/M6.md §4).
+  - The stop wake word is tied to the active engine: mww engine → the mww `stop`
+    model (a standalone word, gated on playback so it only cancels a reply);
+    Pryon engine → the OEM STOP keyword, which is **not** a standalone stop word
+    but a post-wake session-cancel — the model's state machine arms it only in
+    the `awake` window (right after "Alexa"), so playback gating is a no-op for
+    pryon and the assistant acts on it in that window (docs/M6.md §6). Only the
+    active engine runs.
 - **Entities**: `light` (the LED ring), `mute` switch, a level
   `binary_sensor` for the action button (ON while held; ESPHome's
   on_press/on_release/on_click/on_double_click triggers work on it
   unmodified), media player, and the voice-assistant-related entities
-  (assistant, wake engine/word `select`s).
+  (assistant, the wake engine `select`).
 - **Sendspin / Music Assistant** — in scope (the media player entity uses
   Sendspin).
 - **Hardware mic-mute + OEM mute sync** — in scope: the hardware latch and the
@@ -409,19 +418,110 @@ dual-writer on the control surfaces) — and the findings are recorded in
   introduced in this milestone; the wake word `select` is engine-scoped (§1).
 - Acceptance: with `wake_engine: pryon`, the OEM words fire on-device; the
   engine/word `select`s work live in HA — **user approval**.
+- As built (docs/M6.md): the engine and its wake word ship as one consolidated
+  `select` (HA learns a select's options only at connection — §1), the Pryon
+  keyword is "Alexa" (the confirmed model set provides no others), and the OEM
+  STOP keyword is a post-wake session-cancel, not a standalone stop word. The
+  component binds `libpryon.so` by reverse engineering (dlopen at runtime, never
+  bundled); wake sensitivity is wired but inert on this model (docs/M6.md §5).
+  Acceptance met: "Alexa" fires on-device and the select works live in HA.
+
+### M6.5 — House-keeping: OEM ABI headers and the FreeRTOS shim split
+
+**Goal:** the two hand-rolled ABI boundaries and the FreeRTOS shim are put in
+the shape the rest of the tree already uses — a real, documented header per OEM
+library, and one translation unit per shim API. Pure refactoring: **no
+behaviour change, no new features, no device-visible difference.** Lands after
+M6's gate.
+
+1. **ABI headers named after the library (`lib<name>.h`), one per OEM `.so`.**
+   The convention for these headers is the soname of the library they describe, so
+   both boundaries read the same: `libpryon.h` (renamed from the current
+   `external_components/pryon/pryon_api.h`) and the new `libmixer.h`.
+
+2. **A header for the OEM mixer ABI (`biscuit_audio`).** `libpryon.so` has
+   `external_components/pryon/libpryon.h` — the reverse-engineered C ABI of the
+   library, declared once and commented with its evidence. The mixer client
+   (`/system/lib/libmixerAPI.so`) has no such header: its entry points exist only
+   as function-pointer members of `biscuit::MixerApi` plus `dlsym` casts to
+   hand-written `decltype`s inside `biscuit_audio.cpp`. Extract
+   `external_components/biscuit/libmixer.h` in the `libpryon.h` mould (the file is
+   named for the library, not the component — the soname is `libmixerAPI.so`;
+   `libmixer.h` is the short form, matching `libpryon.h`):
+   - `extern "C"` prototypes for exactly the entry points the daemon uses
+     (`MixerOpenRecCh`, `MixerGetBufRecTimed`, `MixerReleaseBufRec`,
+     `MixerOpenPlayAdv`, `MixerGetBufPlay`, `MixerReleaseBufPlay`, `MixerClose`,
+     `MixerGetRate`, `MixerGetNumCh`, `MixerGetSampleSizeBits`), the opaque
+     stream-handle type, and the status codes/semantics recovered at M3
+     (docs/M3.md §"mixer API") — the block/wait behaviour, the valid stream
+     names, the aipc gid requirement — carried in comments, not just signatures.
+   - `MixerApi`'s members become pointers **derived from the header**
+     (`decltype(&MixerOpenRecCh)`, …) so the cast and the prototype cannot drift;
+     the `dlsym` symbol-name table lives beside the declarations it resolves.
+   - **Declarations only — never linked.** No `libmixerAPI.so` at build time, no
+     stub, no weak-symbol shim; the prototypes exist so the calls are type-checked
+     and the ABI is documented. The runtime `dlopen`-from-`/system/lib`, never
+     bundle rule (§3) is unchanged, and `dlsym` remains the only resolution path.
+   - The header's signatures are re-verified against the unit's library
+     (symbol presence, argument/return shapes) rather than copied from the
+     current pointer types — the pointer types are themselves reverse-engineered
+     (§8), so they are input to check, not authority.
+
+3. **Rename `pryon_api.h` → `libpryon.h`** (the existing header, so both OEM ABI
+   headers follow one rule): file rename plus its single includer
+   (`pryon/pryon.h`) and the as-built references in `docs/M6.md`. Content is
+   unchanged — it is a name-only change and must not touch the ABI declarations.
+   (`host_compat`'s `freertos/` headers are *not* renamed: they stand in for the
+   real FreeRTOS sonames and keep the stock names the upstream components include.)
+
+4. **Split `freertos_shim.cpp` per API, mirroring `freertos/`'s headers.** The
+   shim is one ~330-line TU holding four unrelated APIs; the headers it
+   implements are already separate (`FreeRTOS.h`, `task.h`, `queue.h`,
+   `event_groups.h`, `ringbuf.h`). Split it so each implementation file answers
+   to one header:
+   - `freertos_task.cpp` — `vTaskDelay`/`vTaskSuspend`/`vTaskResume`/
+     `xTaskGetTickCount`, the park-on-retire coordination
+     (`freertos_shim_set_current_retired`, `freertos_shim_signal_all_parked`),
+     and the `esphome::StaticTask` destructor.
+   - `freertos_queue.cpp` — `xQueueCreate`/`Send`/`Peek`/`Receive`/`Reset`/`Delete`.
+   - `freertos_events.cpp` — the `xEventGroup*` bit ops.
+   - `freertos_ringbuf.cpp` — the `xRingbuffer*` static ring buffer.
+   - `freertos_shim.cpp` keeps (or becomes) the one-line-per-API umbrella / the
+     remaining shared bits, so the README and `docs/` references stay meaningful.
+   Constraints: each `freertos/*.h` is untouched (the public surface is the
+   contract); per-API file-local state (`EventGroup`, `RingbufImpl`, `ShimQueue`,
+   the `*_impl()` accessors) moves into its own TU's anonymous namespace — no
+   shared internals, so no new private header. `FreeRTOS.h` stays force-included
+   into C TUs only; the split TUs are C++. ESPHome compiles every `.cpp` in a
+   component directory, so the split needs no `__init__.py` change — confirm it
+   in the build rather than assuming it.
+
+**Acceptance (the gate):** the tree builds clean and produces the same 32-bit
+ARM ELF; the daemon runs identically on the unit (M3 loopback + M5/M6 wake still
+fire — no regression from the refactor); `libmixer.h` documents the ABI and the
+component no longer hand-writes mixer signatures; `libpryon.h` is in place with no
+stale `pryon_api.h` reference anywhere; the shim is one file per FreeRTOS header,
+`freertos/` unchanged. Findings recorded in `docs/` (the M6.5 delta from
+M3/M4/M5/M6 as-built descriptions). **User approval** before M7.
 
 ### M7 — HA voice turn (the product)
 
 - `dot.yaml`: the M3 audio component + mww (+ pryon) + `voice_assistant`
   (`use_wake_word: true`) + `api`. Entities: `light` (ring), `mute` switch,
   action-button `binary_sensor` (level, §1), media player (Sendspin, M4); the
-  wake engine/word selects carried from M6.
+  wake engine `select` carried from M6.
 - Carried from M3 (inert without a wake→record→TTS consumer): the AFE
   utterance/listening state (gated on voice state) + the coherent hardware
   mic-mute (button + audio path).
 - Carried from M4: audible ducking verification (duck music while TTS plays —
   the stock `mixer_speaker.apply_ducking` action on `mix_input_announce`) and
   the music AEC residual (M5's carry-over item).
+- Carried from M6: the wake-engine `select` is the consolidated engine+word
+  control (§1); cancel semantics are per-engine — mww's `stop` model is
+  standalone (gated on TTS/playback), while pryon's STOP keyword fires only in
+  the post-wake `awake` window (a session-cancel, docs/M6.md §6). The wake-word
+  sensitivity select affects mww only — pryon's model has no sensitivity model
+  (docs/M6.md §5).
 - The ring shows the error state while HA is unreachable.
 - Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
   ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
@@ -518,6 +618,7 @@ dual-writer on the control surfaces) — and the findings are recorded in
 | M4 | Sendspin music end-to-end from Music Assistant; HA play/pause/volume/stop (ducking verified in M7) |
 | M5 | wake fires; stop cancels; TTS playing → no false wake |
 | M6 | OEM words fire; engine/word selects live |
+| M6.5 | refactor only: builds clean, daemon behaviour unchanged; `libmixer.h` + `libpryon.h` in place; shim split per header |
 | M7 | voice turn end-to-end; all entities work |
 | M8 | CLI install + Wi-Fi config; fresh boot, zero manual steps; user adds by IP |
 | M9 | mDNS discovery works (or feasible path defined) |
