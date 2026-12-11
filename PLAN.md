@@ -111,8 +111,8 @@ findings.
   installed in a venv at M0, pinned to the latest available version at that
   time, recorded in the repo — **not** a submodule)
 - microWakeWord / esp-micro-speech-features — https://github.com/esphome-libs/esp-micro-speech-features
-- microWakeWord models — https://github.com/esphome/micro-wake-word-models (binary artifacts, integrity-pinned; see §6, M5)
-- tflite-micro — https://github.com/tensorflow/tflite-micro
+- microWakeWord models — https://github.com/esphome/micro-wake-word-models (binary artifacts, integrity-pinned; see §6, M5). The `stop` model is not in the collection — it lives in the upstream https://github.com/kahrendt/microWakeWord releases (the VPE's own source), pinned from there
+- tflite-micro — https://github.com/tensorflow/tflite-micro (vendored as the synced espressif mirror https://github.com/espressif/esp-tflite-micro — the tree stock ESPHome pins against)
 - Reference project — https://github.com/Gamer92000/echo-dot-assist (hardware evidence: it documents how this unit's mixer/AFE/mute/button/ring behave — read it to understand, not to copy)
 - HA Voice PE reference — https://github.com/esphome/home-assistant-voice-pe (target behavior — user has the actual PE device)
 - Rooting reference — https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/ (root is done; reference-only)
@@ -382,16 +382,21 @@ dual-writer on the control surfaces) — and the findings are recorded in
 - Host-ported mww (on-device TFLM inference + mww frontend). Verify the
   on-device inference path on the unit until it fires decisively.
 - **Model pins:** the wake models this milestone pulls carry a recorded
-  source revision and an integrity hash (md5 or sha256) in a manifest the
-  build verifies — nothing is downloaded unchecked.
-- Add the mww `stop` model; gate it on playback (enabled when TTS starts,
-  disabled at reply end). The `stop` model must be confirmed to exist in the
-  model collection — verify, don't assume. **mww must be feature-equivalent to
-  the VPE** — wake word **and** stop wake word.
+  source revision and an integrity hash (md5 or sha256) in a manifest
+  `scripts/artifacts.py` verifies at setup — nothing is downloaded unchecked.
+- Add the mww `stop` model; gate it on playback. **mww must be
+  feature-equivalent to the VPE** — wake word **and** stop wake word.
+  (As built: the `stop` model is not in the esphome model collection —
+  verified — and is pinned from the kahrendt/microWakeWord `stop` release the
+  VPE itself references. There is no TTS until M7, so the gate rides the media
+  player — enable on play, disable on idle/pause — and re-homes on the voice
+  assistant's TTS state at M7. A VPE-style wake-word sensitivity select ships
+  with the milestone.)
 - Carried from M4 (docs/M4.md §6): the OEM AFE only *partially* cancels the
   48 kHz stereo Music stream (~38% residual). Resolve before the
   no-false-wake gates — candidates: the `LASP_CMD_NOTIFY_MUSIC_STATUS` LIPC
   notification (never sent by us), reference-bus processing, AEC convergence.
+  (Unresolved at M5 — carried into M7.)
 - Acceptance: silence → quiet; non-wake speech → quiet; wake word → fires;
   "stop" mid-reply cancels; stable across minutes — **user approval**.
 
