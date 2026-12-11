@@ -5,6 +5,14 @@ esphome:
   # Link static libc++ to avoid having to deliver additional dependencies
   build_flags:
     - -static-libstdc++
+  on_boot:
+    # Start the wake engine at boot (the voice assistant will take over
+    # start/stop management). Priority below micro_wake_word's own
+    # setup priority (AFTER_CONNECTION=100) — setup runs highest-first, so
+    # the default 600 would fire before the component is set up.
+    priority: 50
+    then:
+      - micro_wake_word.start:
 
 external_components:
   - source: external_components
@@ -29,6 +37,8 @@ host_compat:
   libraries:
     - ArduinoJson
     - esp-audio-libs
+    - esp-micro-speech-features
+    - esp-tflite-micro
     - ixwebsocket
     - micro-ogg-demuxer
     - micro-flac
@@ -44,6 +54,7 @@ light:
   - platform: biscuit
     biscuit_id: biscuit_device
     ring_light:
+      id: ring_light
       name: LED Ring
       # No fades: writes are applied immediately by the device layer.
       default_transition_length: 0s
@@ -110,6 +121,68 @@ speaker:
     sample_rate: 48000
     bits_per_sample: 16
 
+# On-device wake word detection
+micro_wake_word:
+  id: mww
+  models:
+    - model: models/okay_nabu/okay_nabu.json
+      id: okay_nabu
+      probability_cutoff: 0.85
+    - model: models/stop/stop.json
+      id: stop
+      internal: true
+  vad:
+    model: models/vad/vad.json
+  # The voice assistant manages start/stop per turn; keep detecting.
+  stop_after_detection: false
+  on_wake_word_detected:
+    - logger.log:
+        level: INFO
+        format: "Wake word detected: '%s'"
+        args: ["wake_word.c_str()"]
+    # Visual pulse on the LED ring (smoke test; the voice assistant will
+    # drive the listening animation instead).
+    - light.turn_on:
+        id: ring_light
+        state: true
+        color: 0x00ff00
+        brightness: 100%
+        transition_length: 0s
+    - delay: 300ms
+    - light.turn_off:
+        id: ring_light
+        transition_length: 0s
+
+select:
+  # Wake-word sensitivity
+  - platform: template
+    name: "Wake word sensitivity"
+    id: wake_word_sensitivity
+    optimistic: true
+    initial_option: Slightly sensitive
+    restore_value: true
+    entity_category: config
+    options:
+      - Slightly sensitive
+      - Moderately sensitive
+      - Very sensitive
+    on_value:
+      - lambda: !lambda |-
+          uint8_t cutoff;
+          const StringRef sensitivity = id(wake_word_sensitivity).current_option();
+          if (sensitivity == "Slightly sensitive") {
+            cutoff = 217;  // 0.85
+          } else if (sensitivity == "Very sensitive") {
+            cutoff = 143;  // 0.56
+          } else {
+            cutoff = 176;  // 0.69 (Moderately sensitive)
+          }
+          if (auto *model = id(mww).get_model_by_id("okay_nabu")) {
+            model->set_probability_cutoff(cutoff);
+            ESP_LOGD("mww", "Wake word sensitivity '%s' -> okay_nabu cutoff %u",
+                     sensitivity.c_str(), cutoff);
+          }
+
 sendspin:
   id: sendspin_hub
 
@@ -130,6 +203,15 @@ media_source:
 media_player:
   - platform: speaker_source
     name: Media Player
+    # Stop-word gating: the internal stop model runs only while audio is
+    # playing, so "stop" cancels playback/announcements and stays out of the
+    # way otherwise. The voice assistant's TTS state will gate this instead.
+    on_play:
+      - micro_wake_word.enable_model: stop
+    on_idle:
+      - micro_wake_word.disable_model: stop
+    on_pause:
+      - micro_wake_word.disable_model: stop
     # TODO announcement_pipeline when TTS is implemented
     # announcement_pipeline:
     #   speaker: announcement_resampling_speaker

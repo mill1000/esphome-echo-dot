@@ -5,26 +5,122 @@
 # before use. This manifest is the record; the build trusts nothing that is
 # not pinned here.
 #
-# Schema (consumed by scripts/artifacts.py — keep it flat, two levels):
+# Schema (consumed by scripts/artifacts.py):
 #   <artifact>:
 #     version:  human-readable version / source revision
-#     url:      fetch location
+#     url:      fetch location (single-file entries)
 #     size:     exact byte size
 #     sha256:   sha256 of the downloaded file
 #     sha1:     optional — the publisher's official checksum (cross-check)
-#     kind:     unpack-ndk | binary | build-ffmpeg
+#     post:     optional post-processing steps, run in order after the fetch:
+#                 - unpack
+#                     extract the archive under build/ (.zip / .tar.xz);
+#                     the root dir comes from the archive's own entries
+#                 - build: {options}
+#                     cross-build an autotools project with the pinned NDK:
+#                       source:    extracted source dir under build/
+#                       prefix:    install prefix under build/
+#                       triple:    NDK target triple (API level included)
+#                       configure: raw ./configure flags
+#                       output:    result path under prefix
+#
+# Multi-file entries (models) declare a model's files once — each file's
+# download URL is base-url + "." + the file's extension:
+#     dest:     directory under the repo root the files verify into
+#     base-url: download prefix shared by the model's files
+#     files:    list of {dest, size, sha256}; each file is fetched from
+#               base-url + "." + its dest's extension and stored into dest/
 
+# Android NDK for ESPHome cross compile
 android-ndk:
   version: "r30 (30.0.16248370, LTS)"
   url: "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
   size: 738633529
   sha1: "5107f898313790e449e87eee2183d9a20602dee9"
   sha256: "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"
-  kind: unpack-ndk
+  post:
+    - unpack
 
+# ffmpeg for HTTP audio stream
 ffmpeg:
   version: "9.1"
   url: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
   size: 12557532
   sha256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-  kind: build-ffmpeg
+  post:
+    - unpack
+    - build:
+        source: ffmpeg-9.1
+        prefix: ffmpeg-pkg
+        triple: armv7a-linux-androideabi25
+        # Minimal audio pipeline for the audio_ffmpeg media source: HTTP
+        # transport + the codecs Music Assistant and typical stream URLs
+        # actually use, decoded to raw s16le for the drain.
+        configure:
+          - --disable-everything
+          - --disable-autodetect
+          - --disable-doc
+          - --disable-debug
+          - --enable-cross-compile
+          - --disable-asm
+          - --enable-swresample
+          - --enable-protocol=file
+          - --enable-protocol=http
+          - --enable-protocol=pipe
+          - --enable-decoder=flac
+          - --enable-decoder=mp3
+          - --enable-decoder=aac
+          - --enable-decoder=vorbis
+          - --enable-decoder=opus
+          - --enable-decoder=pcm_s16le
+          - --enable-encoder=pcm_s16le
+          - --enable-parser=aac
+          - --enable-parser=mpeg4audio
+          - --enable-parser=flac
+          - --enable-parser=vorbis
+          - --enable-parser=opus
+          - --enable-demuxer=flac
+          - --enable-demuxer=mp3
+          - --enable-demuxer=aac
+          - --enable-demuxer=ogg
+          - --enable-demuxer=wav
+          - --enable-demuxer=pcm_s16le
+          - --enable-muxer=pcm_s16le
+        output: bin/ffmpeg
+
+# microWakeWord models
+okay-nabu:
+  version: "micro-wake-word-models@40ff33f57f8fc6ad71a75ef085abbf742495b225 models/v2"
+  dest: models/okay_nabu
+  base-url: "https://raw.githubusercontent.com/esphome/micro-wake-word-models/40ff33f57f8fc6ad71a75ef085abbf742495b225/models/v2/okay_nabu"
+  files:
+    - dest: okay_nabu.json
+      size: 386
+      sha256: "6dd65604f70fe5ea9d1af73a7bf239529d1fbabc363807f45d2b22ce464ddbed"
+    - dest: okay_nabu.tflite
+      size: 60264
+      sha256: "0689abe1912a95a3318a0d8cb2e67bad0cbcfe3e24dd6e050c75debddfb6f891"
+
+vad:
+  version: "micro-wake-word-models@40ff33f57f8fc6ad71a75ef085abbf742495b225 models/v2"
+  dest: models/vad
+  base-url: "https://raw.githubusercontent.com/esphome/micro-wake-word-models/40ff33f57f8fc6ad71a75ef085abbf742495b225/models/v2/vad"
+  files:
+    - dest: vad.json
+      size: 373
+      sha256: "bd8c9cd4350814f761e651685ae5196e2a56521aaf5670071ba742927de58ed7"
+    - dest: vad.tflite
+      size: 34328
+      sha256: "7aa4db6d5fb7c5358609f6931e7847d303c16a43d178638bc14104f50d7eff5f"
+
+stop:
+  version: "kahrendt/microWakeWord release 'stop' (the VPE stop model)"
+  dest: models/stop
+  base-url: "https://github.com/kahrendt/microWakeWord/releases/download/stop/stop"
+  files:
+    - dest: stop.json
+      size: 375
+      sha256: "bd13aeb1b83852649dc4fb6135cb160ff68716d14612b06f6a405342c57447aa"
+    - dest: stop.tflite
+      size: 45744
+      sha256: "b5a18c4ad681a89950dfade31011e1631bdcb333e93c84519a1a63ff4f071146"

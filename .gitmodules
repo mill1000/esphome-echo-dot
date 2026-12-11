@@ -16,3 +16,9 @@
 [submodule "external_components/host_compat/deps/esp-audio-libs"]
 	path = external_components/host_compat/deps/esp-audio-libs
 	url = https://github.com/esphome-libs/esp-audio-libs
+[submodule "external_components/host_compat/deps/esp-tflite-micro"]
+	path = external_components/host_compat/deps/esp-tflite-micro
+	url = https://github.com/espressif/esp-tflite-micro.git
+[submodule "external_components/host_compat/deps/esp-micro-speech-features"]
+	path = external_components/host_compat/deps/esp-micro-speech-features
+	url = https://github.com/esphome-libs/esp-micro-speech-features.git

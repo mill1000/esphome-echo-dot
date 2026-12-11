@@ -123,8 +123,12 @@ void BiscuitAudioComponent::dump_config() {
 }
 
 bool BiscuitAudioComponent::capture_open() {
-  if (this->rec_handle_ != nullptr)
+  std::lock_guard<std::mutex> lock(this->capture_mu_);
+  if (this->rec_handle_ != nullptr) {
+    // Already open (e.g. the mic holds a reference): take another one.
+    this->capture_refs_++;
     return true;
+  }
   if (this->api_.open_rec == nullptr)
     return false;
   const uint8_t cap_ch = this->capture_info().get_channels();
@@ -133,6 +137,7 @@ bool BiscuitAudioComponent::capture_open() {
     ESP_LOGE(AUDIO_TAG, "MixerOpenRecCh(%s,%u) rejected by mixer", this->capture_stream_.c_str(), cap_ch);
     return false;
   }
+  this->capture_refs_ = 1;
   ESP_LOGI(AUDIO_TAG, "capture '%s' open (rate=%d ch=%d bits=%d)", this->capture_stream_.c_str(),
            this->api_.get_rate(this->rec_handle_), this->api_.get_num_ch(this->rec_handle_),
            this->api_.get_bits(this->rec_handle_));
@@ -140,14 +145,27 @@ bool BiscuitAudioComponent::capture_open() {
 }
 
 void BiscuitAudioComponent::capture_close() {
+  std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return;
+  if (this->capture_refs_ > 0 && --this->capture_refs_ > 0) {
+    ESP_LOGD(AUDIO_TAG, "capture '%s' close deferred — %u reference(s) remain", this->capture_stream_.c_str(),
+             this->capture_refs_);
+    return;
+  }
   this->api_.close(this->rec_handle_);
   this->rec_handle_ = nullptr;
+  this->capture_refs_ = 0;
   ESP_LOGI(AUDIO_TAG, "capture '%s' closed", this->capture_stream_.c_str());
 }
 
+bool BiscuitAudioComponent::capture_is_open() {
+  std::lock_guard<std::mutex> lock(this->capture_mu_);
+  return this->rec_handle_ != nullptr;
+}
+
 size_t BiscuitAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
+  std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return 0;
   int status = -1;
@@ -217,7 +235,10 @@ void BiscuitAudioMic::setup() { this->audio_stream_info_ = this->parent_->captur
 void BiscuitAudioMic::start() {
   if (this->running_)
     return;
-  if (!this->parent_->capture_is_open() && !this->parent_->capture_open()) {
+  // Always take a capture reference: capture_open() is refcounted and reuses
+  // an already-open stream, so a concurrent open/close (e.g. the boot
+  // self-test) can never yank the stream out from under us.
+  if (!this->parent_->capture_open()) {
     ESP_LOGE(AUDIO_TAG, "mic: cannot open capture stream");
     return;
   }

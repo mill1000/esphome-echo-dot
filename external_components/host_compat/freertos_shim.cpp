@@ -11,8 +11,10 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 // --- vTaskSuspend / park coordination ------------------------------------
 // Each shim task has a "retired" atomic (owned by its StaticTask, shared with
@@ -41,6 +43,15 @@ void vTaskSuspend(TaskHandle_t xTaskToSuspend) {
   parked_cv_.wait(lock, [r = tls_retired_]() { return r->load(); });
 }
 
+void vTaskResume(TaskHandle_t xTaskToResume) {
+  // A shim task parks only on retire (vTaskSuspend(nullptr)), so there is no
+  // suspended-by-handle state to lift. The only caller path is OTA suspend/
+  // resume, which this project does not use; wake parked waiters anyway so a
+  // resume never deadlocks a condition-variable consumer.
+  (void) xTaskToResume;
+  freertos_shim_signal_all_parked();
+}
+
 TickType_t xTaskGetTickCount(void) {
   return (TickType_t) std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -50,26 +61,54 @@ TickType_t xTaskGetTickCount(void) {
 // --- Event groups --------------------------------------------------------
 namespace {
 struct EventGroup {
-  std::atomic<uint32_t> bits{0};
+  std::mutex mu;
+  std::condition_variable cv;
+  uint32_t bits{0};
 };
+static inline EventGroup *eg_impl(EventGroupHandle_t h) { return static_cast<EventGroup *>(h); }
 }  // namespace
 
 EventGroupHandle_t xEventGroupCreate(void) { return new EventGroup(); }
 
-uint32_t xEventGroupGetBits(EventGroupHandle_t xEventGroup) {
-  return static_cast<EventGroup *>(xEventGroup)->bits.load();
+EventBits_t xEventGroupGetBits(EventGroupHandle_t xEventGroup) {
+  std::lock_guard<std::mutex> lock(eg_impl(xEventGroup)->mu);
+  return eg_impl(xEventGroup)->bits;
 }
 
-uint32_t xEventGroupSetBits(EventGroupHandle_t xEventGroup, uint32_t xBitsToSet) {
-  auto *eg = static_cast<EventGroup *>(xEventGroup);
-  eg->bits.fetch_or(xBitsToSet, std::memory_order_relaxed);
-  return eg->bits.load(std::memory_order_relaxed);
+EventBits_t xEventGroupSetBits(EventGroupHandle_t xEventGroup, EventBits_t xBitsToSet) {
+  auto *eg = eg_impl(xEventGroup);
+  {
+    std::lock_guard<std::mutex> lock(eg->mu);
+    eg->bits |= xBitsToSet;
+  }
+  eg->cv.notify_all();
+  return xEventGroupGetBits(xEventGroup);
 }
 
-uint32_t xEventGroupClearBits(EventGroupHandle_t xEventGroup, uint32_t xBitsToClear) {
-  auto *eg = static_cast<EventGroup *>(xEventGroup);
-  eg->bits.fetch_and(~xBitsToClear, std::memory_order_relaxed);
-  return eg->bits.load(std::memory_order_relaxed);
+EventBits_t xEventGroupClearBits(EventGroupHandle_t xEventGroup, EventBits_t xBitsToClear) {
+  auto *eg = eg_impl(xEventGroup);
+  std::lock_guard<std::mutex> lock(eg->mu);
+  eg->bits &= ~xBitsToClear;
+  return eg->bits;
+}
+
+EventBits_t xEventGroupWaitBits(EventGroupHandle_t xEventGroup, EventBits_t xBitsToWaitFor, BaseType_t xClearOnExit,
+                                BaseType_t xWaitForAllBits, TickType_t xTicksToWait) {
+  auto *eg = eg_impl(xEventGroup);
+  std::unique_lock<std::mutex> lock(eg->mu);
+  auto predicate = [eg, xBitsToWaitFor, xWaitForAllBits]() {
+    return xWaitForAllBits ? (eg->bits & xBitsToWaitFor) == xBitsToWaitFor : (eg->bits & xBitsToWaitFor) != 0;
+  };
+  if (xTicksToWait == portMAX_DELAY) {
+    eg->cv.wait(lock, predicate);
+  } else if (xTicksToWait > 0) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(xTicksToWait);
+    eg->cv.wait_until(lock, deadline, predicate);
+  }
+  EventBits_t bits = eg->bits;
+  if (xClearOnExit && predicate())
+    eg->bits &= ~xBitsToWaitFor;
+  return bits;
 }
 
 // --- FreeRTOS ringbuf (zero-copy byte ring) -----------------------------
@@ -225,6 +264,12 @@ QueueHandle_t xQueueCreate(UBaseType_t uxQueueLength, UBaseType_t uxItemSize) {
   auto *q = new ShimQueue{std::mutex{}, std::condition_variable{}, std::deque<std::vector<uint8_t>>{}, uxQueueLength,
                           uxItemSize};
   return q;
+}
+
+void xQueueReset(QueueHandle_t xQueue) {
+  auto *q = static_cast<ShimQueue *>(xQueue);
+  std::lock_guard<std::mutex> lock(q->mu);
+  q->items.clear();
 }
 
 BaseType_t xQueueSend(QueueHandle_t xQueue, const void *pvItemToQueue, TickType_t xTicksToWait) {

@@ -45,6 +45,8 @@ CONF_LIBRARIES = "libraries"
 _LIBS = {
     "ArduinoJson": "deps/ArduinoJson",
     "esp-audio-libs": "lib/esp-audio-libs",
+    "esp-micro-speech-features": "lib/esp-micro-speech-features",
+    "esp-tflite-micro": "lib/esp-tflite-micro",
     "ixwebsocket": "lib/ixwebsocket",
     "micro-ogg-demuxer": "lib/micro-ogg-demuxer",
     "micro-flac": "lib/micro-flac",

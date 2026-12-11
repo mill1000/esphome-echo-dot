@@ -79,9 +79,13 @@ class BiscuitAudioComponent final : public Component {
   }
 
   // --- capture (read) surface, used by the mic ---
+  /// Open the capture stream. Reference-counted: when the stream is already
+  /// open this takes another reference and returns true. Every successful
+  /// open must be paired with a capture_close().
   bool capture_open();
+  /// Drop one reference; the underlying stream is only closed with the last one.
   void capture_close();
-  bool capture_is_open() const { return this->rec_handle_ != nullptr; }
+  bool capture_is_open();
   /// Blocking read of one filled block. Returns bytes read (0 on timeout/stop).
   size_t capture_read(uint8_t *buf, size_t max_len);
 
@@ -112,6 +116,9 @@ class BiscuitAudioComponent final : public Component {
   void *rec_handle_{nullptr};
   void *play_handle_{nullptr};
   std::atomic<bool> capture_stopping_{false};
+  /// Guards rec_handle_/capture_refs_ (and serialises reads against open/close).
+  std::mutex capture_mu_;
+  uint32_t capture_refs_{0};
 
   BiscuitComponent *biscuit_{nullptr};
 };

@@ -12,6 +12,7 @@ each with `__init__.py` and its C++ sources.
 | `ring_buffer/` | override | Stock `ring_buffer` is `cv.only_on_esp32`. |
 | `sendspin/` | override | Stock `sendspin` platforms are `cv.only_on_esp32`. |
 | `speaker_source/` | override | Stock `speaker_source` drives the speaker through a FreeRTOS command queue + `vTaskDelay`. |
+| `micro_wake_word/` | override | Stock `micro_wake_word` is ESP-IDF-bound (TFLM inference, FreeRTOS task, esp-nn). Host port runs on-device wake-word detection against the pinned `host_compat` libraries. |
 | `biscuit/` | new | The device layer: LED ring, mic-mute latch, action/volume keys, HW volume, 3.5 mm jack, OEM audio pipeline, and the music stream speaker. |
 | `bionic_compat/` | new | Bionic compatibility shim providing `pthread_getname_np`. |
 | `audio_ffmpeg/` | new | A `media_source` platform that uses `ffmpeg` to decode arbitrary HTTP audio URLs. |

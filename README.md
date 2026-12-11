@@ -119,3 +119,6 @@ complete — `docs/M3.md`.
 M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
 complete, gate pending on the user-side acceptance tests (MA end-to-end,
 HA play/pause/volume/stop) — `docs/M4.md`.
+M5 (microWakeWord: on-device wake word, VPE-equivalent) implemented — wake
+word detection verified on the unit; gate pending on the acceptance tests +
+the M4-carried AEC residual — `docs/M5.md`.

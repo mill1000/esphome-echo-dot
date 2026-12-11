@@ -1,9 +1,8 @@
-"""Download/verify/extract the binary artifacts pinned in manifest.yaml."""
+"""Download/verify/process the binary artifacts pinned in manifest.yaml."""
 
 import hashlib
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import urllib.request
@@ -13,6 +12,19 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 BUILD = REPO.joinpath("build")
 CHUNK = 1 << 20  # 1 MiB
+
+# Manifest entry keys the script understands (anything else is a typo).
+ENTRY_KEYS = {
+    "version",
+    "url",
+    "size",
+    "sha256",
+    "sha1",
+    "dest",
+    "base-url",
+    "files",
+    "post",
+}
 
 
 def fail(msg: str) -> None:
@@ -59,36 +71,54 @@ def download_verified(spec: dict, dest: Path) -> None:
     tmp.rename(dest)
 
 
-def unpack_ndk(spec: dict) -> Path:
-    """Fetch the NDK zip and unpack it. Returns the dir."""
-    zip_name = Path(spec["url"]).name
-    zip_path = BUILD.joinpath(zip_name)
-    # android-ndk-r30-linux.zip -> android-ndk-r30 (strip .zip + platform). The
-    # zip's entries already carry that top-level directory, so the entries
-    # unpack directly under BUILD.
-    root = BUILD.joinpath(zip_name.removesuffix(".zip").removesuffix("-linux"))
-    stamp = root.joinpath(".verified")
-    marker_ok = (
-        stamp.is_file()
-        and stamp.read_text().strip() == spec["sha256"]
-        and root.joinpath("toolchains").is_dir()
-    )
-    if marker_ok:
+def fetch_verified(spec: dict, dest: Path) -> Path:
+    """Verify the file at dest against the spec; download it if missing."""
+    if dest.is_file():
+        verify(dest, spec)
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        download_verified(spec, dest)
+    return dest
+
+
+def stamp_ok(path: Path, spec: dict) -> bool:
+    """True when path holds the pin's sha256 stamp (processed for this pin)."""
+    return path.is_file() and path.read_text(encoding="utf-8").strip() == spec["sha256"]
+
+
+def unpack_task(archive: Path, spec: dict) -> Path:
+    """Extract a fetched archive under build/; return the unpacked root dir.
+
+    The archive's entries carry their own top-level directory (which becomes
+    the root). Unpacking is skipped when the root's sha256 stamp matches the
+    pin — a changed archive re-unpacks from the (already verified) file.
+    """
+    if archive.suffix == ".zip":
+        listing = ["unzip", "-Z", "-1", str(archive)]
+        extract = ["unzip", "-q", "-o", str(archive), "-d", str(BUILD)]
+    elif archive.suffixes[-2:] == [".tar", ".xz"]:
+        listing = ["tar", "-tf", str(archive)]
+        extract = ["tar", "-xf", str(archive), "-C", str(BUILD)]
+    else:
+        fail(f"{archive.name}: unsupported archive format")
+    if not shutil.which(extract[0]):
+        fail(f"{extract[0]} not found. Install it and re-run.")
+    first_entry = subprocess.run(
+        listing, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    if not first_entry:
+        fail(f"{archive.name}: empty archive")
+    root = BUILD / first_entry[0].partition("/")[0]
+
+    if root.is_dir() and stamp_ok(root / ".verified", spec):
         return root
 
-    if zip_path.is_file():
-        verify(zip_path, spec)
-    else:
-        download_verified(spec, zip_path)
-
-    if not shutil.which("unzip"):
-        fail("unzip not found. Install unzip and re-run.")
     if root.exists():
         shutil.rmtree(root)
-    print(f"artifacts: unpacking {zip_name} -> {root.name}/")
-    # unzip restores the symlinks that make up the NDK's toolchain shims
-    subprocess.run(["unzip", "-q", "-o", str(zip_path), "-d", str(BUILD)], check=True)
-    stamp.write_text(spec["sha256"] + "\n")
+    print(f"artifacts: unpacking {archive.name} -> {root.name}/")
+    # unzip/tar restore the symlinks (NDK toolchain shims, etc.) faithfully
+    subprocess.run(extract, check=True)
+    (root / ".verified").write_text(spec["sha256"] + "\n")
     return root
 
 
@@ -100,81 +130,73 @@ def _ndk_root() -> Path:
     return None  # unreachable
 
 
-def build_ffmpeg(spec: dict) -> Path:
-    """Download/verify the pinned source tarball and build a minimal static
-    ffmpeg for the device ABI. Returns the binary (cached under build/)."""
-    # armv7a / API 25
-    ndk_triple = "armv7a-linux-androideabi25"
+def build_task(options: dict, spec: dict) -> Path:
+    """Cross-build an autotools project with the pinned NDK; return the
+    output binary (cached under build/).
 
-    # Minimal audio pipeline for the audio_ffmpeg media source: HTTP transport +
-    # the codecs Music Assistant and typical stream URLs actually use, decoded to
-    # raw s16le for the drain.
-    ffmpeg_components = " ".join(
-        f"--enable-{kind}={name}"
-        for kind, names in (
-            ("protocol", ("file", "http", "pipe")),
-            ("decoder", ("flac", "mp3", "aac", "vorbis", "opus", "pcm_s16le")),
-            ("encoder", ("pcm_s16le",)),
-            ("parser", ("aac", "mpeg4audio", "flac", "vorbis", "opus")),
-            ("demuxer", ("flac", "mp3", "aac", "ogg", "wav", "pcm_s16le")),
-            ("muxer", ("pcm_s16le",)),
-        )
-        for name in names
-    )
-
-    tar_name = Path(spec["url"]).name  # ffmpeg-9.1.tar.xz
-    tar_path = BUILD / tar_name
-    prefix = BUILD / "ffmpeg-pkg"
-    binary = prefix / "bin" / "ffmpeg"
+    Options (manifest): source (extracted dir under build/), prefix (install
+    prefix under build/), triple (NDK target triple), configure (raw
+    ./configure flags), output (result path under prefix). Rebuilds when the
+    pin's stamp does not match.
+    """
+    prefix = BUILD / options["prefix"]
+    binary = prefix / options["output"]
     stamp = prefix / ".verified"
-    if (
-        binary.is_file()
-        and stamp.is_file()
-        and stamp.read_text().strip() == spec["sha256"]
-    ):
+    if binary.is_file() and stamp_ok(stamp, spec):
         return binary
 
-    if not tar_path.is_file():
-        download_verified(spec, tar_path)
-    else:
-        verify(tar_path, spec)
-
-    src = BUILD / tar_name.removesuffix(".tar.xz")
-    if not src.is_dir():
-        print(f"artifacts: extracting {tar_name}")
-        subprocess.run(["tar", "-xf", str(tar_path), "-C", str(BUILD)], check=True)
+    source = BUILD / options["source"]
+    if not source.is_dir():
+        fail(f"{source}: source dir missing — the unpack step must run first")
 
     tc = _ndk_root() / "toolchains/llvm/prebuilt/linux-x86_64/bin"
-    cc, cxx, ar = (
-        tc / (ndk_triple + "-clang"),
-        tc / (ndk_triple + "-clang++"),
-        tc / "llvm-ar",
-    )
-    strip = tc / "llvm-strip"
-
-    print(f"artifacts: configuring ffmpeg {spec['version']} ({ndk_triple})")
+    triple = options["triple"]
     configure = [
         "./configure",
         f"--prefix={prefix}",
-        f"--cc={cc}",
-        f"--cxx={cxx}",
-        f"--ar={ar}",
-        f"--strip={strip}",
-        "--disable-everything",
-        "--disable-autodetect",
-        "--disable-doc",
-        "--disable-debug",
-        "--enable-cross-compile",
-        "--disable-asm",
-        "--enable-swresample",
+        f"--cc={tc / (triple + '-clang')}",
+        f"--cxx={tc / (triple + '-clang++')}",
+        f"--ar={tc / 'llvm-ar'}",
+        f"--strip={tc / 'llvm-strip'}",
     ]
-    configure += shlex.split(ffmpeg_components)
-    subprocess.run(configure, cwd=src, check=True)
-    print("artifacts: building ffmpeg (static, -j)")
-    subprocess.run(["make", f"-j{os.cpu_count() or 4}"], cwd=src, check=True)
-    subprocess.run(["make", "install"], cwd=src, check=True)
+    configure += options.get("configure", [])
+    print(f"artifacts: configuring {source.name} ({triple})")
+    subprocess.run(configure, cwd=source, check=True)
+    print("artifacts: building (static, -j)")
+    subprocess.run(["make", f"-j{os.cpu_count() or 4}"], cwd=source, check=True)
+    subprocess.run(["make", "install"], cwd=source, check=True)
     stamp.write_text(spec["sha256"] + "\n")
     return binary
+
+
+def process(name: str, spec: dict) -> Path:
+    """Fetch a manifest entry's files, then run its post steps in order.
+
+    Single-file entries fetch under build/ and may declare post steps
+    (unpack, build). Multi-file entries (models) fetch their files into the
+    dest dir and declare none. Returns the entry's result path.
+    """
+    if "files" in spec:
+        if spec.get("post"):
+            fail(f"{name}: post steps require a single-file entry")
+        root = REPO / spec["dest"]
+        for file_spec in spec["files"]:
+            file_spec = dict(file_spec)
+            suffix = file_spec["dest"].rsplit(".", 1)[-1]
+            file_spec["url"] = f"{spec['base-url']}.{suffix}"
+            fetch_verified(file_spec, root / file_spec.pop("dest"))
+        return root
+
+    archive = fetch_verified(spec, BUILD / Path(spec["url"]).name)
+    result = archive
+    for task in spec.get("post", []):
+        if task == "unpack":
+            result = unpack_task(archive, spec)
+        elif isinstance(task, dict) and list(task) == ["build"]:
+            result = build_task(task["build"], spec)
+        else:
+            fail(f"{name}: unknown post step {task!r}")
+    return result
 
 
 def main() -> None:
@@ -184,15 +206,11 @@ def main() -> None:
     if not isinstance(manifest, dict):
         fail("manifest.yaml must map artifact name -> spec")
     for name, spec in manifest.items():
-        kind = spec.get("kind")
-        if kind == "unpack-ndk":
-            path = unpack_ndk(spec)
-            print(f"artifacts: {name} ok at {path}")
-        elif kind == "build-ffmpeg":
-            path = build_ffmpeg(spec)
-            print(f"artifacts: {name} ok at {path}")
-        else:
-            fail(f"{name}: unknown kind {kind!r}")
+        unknown = set(spec) - ENTRY_KEYS
+        if unknown:
+            fail(f"{name}: unknown manifest key(s) {sorted(unknown)}")
+        path = process(name, spec)
+        print(f"artifacts: {name} ok at {path}")
 
 
 if __name__ == "__main__":

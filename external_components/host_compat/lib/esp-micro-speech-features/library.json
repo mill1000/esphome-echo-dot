@@ -1,0 +1,9 @@
+{
+  "name": "esp-micro-speech-features",
+  "version": "1.2.3",
+  "build": {
+    "srcDir": "../../deps/esp-micro-speech-features/src",
+    "includeDir": "../../deps/esp-micro-speech-features/include",
+    "srcFilter": "+<*.c>"
+  }
+}

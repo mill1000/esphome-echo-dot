@@ -2,7 +2,8 @@
 
 Host-compatibility code for ESPHome builds on the host platform: the pinned
 library submodules (in `deps/`, wrapped in `lib/`) plus a FreeRTOS shim that
-lets the stock `resampler`/`mixer`/`speaker_source` components compile on host.
+lets the stock `resampler`/`mixer`/`speaker_source`/`micro_wake_word`
+components compile on host.
 The set of libraries to compile is declared in dot.yaml; every listed library is
 added to the build and available for linking.
 
@@ -18,6 +19,8 @@ added to the build and available for linking.
   | `deps/noise-c` | v0.1.31 |
   | `deps/sendspin-cpp` | v0.9.3 |
   | `deps/esp-audio-libs` | v4.1.0 |
+  | `deps/esp-micro-speech-features` | v1.2.3 |
+  | `deps/esp-tflite-micro` | v1.3.3.1 |
 
 - **`lib/<name>/`** — a thin wrapper per library: a `library.json`
   whose `srcDir`/`includeDir`/`flags` point back into `deps/` by relative path
@@ -28,10 +31,12 @@ added to the build and available for linking.
 - **`freertos_shim.cpp` + `freertos/` (`FreeRTOS.h`, `event_groups.h`,
   `queue.h`, `ringbuf.h`, `task.h`) + `esphome/core/static_task.h` +
   `esp_err.h`** — a host implementation of the FreeRTOS API surface the stock
-  audio components use (`xEventGroup*` bit ops, `xQueue*`, `xRingbuffer*`,
-  `vTaskDelay`/`vTaskSuspend`, `esphome::StaticTask`), backed by `std::thread`
-  + condition variables, so they compile on host with only their `USE_ESP32`
-  guards stripped.
+  audio/wake components use (`xEventGroup*` bit ops incl. timeout waits,
+  `xQueue*` incl. reset, `xRingbuffer*`, `vTaskDelay`/`vTaskSuspend`/
+  `vTaskResume`, `portNUM_PROCESSORS`, `esphome::StaticTask`), backed by
+  `std::thread` + condition variables, so they compile on host with only their
+  `USE_ESP32` guards stripped. `FreeRTOS.h` is force-included into **C** TUs,
+  so the shim headers must stay C-compatible (C++ lives in `freertos_shim.cpp`).
 
 - **`__init__.py`** — a component driven by a YAML list. The set of libraries is
   declared once in dot.yaml:

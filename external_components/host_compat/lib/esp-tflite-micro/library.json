@@ -1,0 +1,36 @@
+{
+  "name": "esp-tflite-micro",
+  "version": "1.3.3.1",
+  "build": {
+    "srcDir": "../../deps/esp-tflite-micro",
+    "includeDir": "../../deps/esp-tflite-micro",
+    "srcFilter": [
+      "+<tensorflow/lite/micro/*.cc>",
+      "-<tensorflow/lite/micro/**_test.cc>",
+      "-<tensorflow/lite/micro/mock_micro_graph.cc>",
+      "-<tensorflow/lite/micro/recording_micro_allocator.cc>",
+      "-<tensorflow/lite/micro/test_helpers.cc>",
+      "-<tensorflow/lite/micro/test_helper_custom_ops.cc>",
+      "-<tensorflow/lite/micro/fake_micro_context.cc>",
+      "+<tensorflow/lite/micro/memory_planner/*.cc>",
+      "+<tensorflow/lite/micro/arena_allocator/*.cc>",
+      "+<tensorflow/lite/micro/tflite_bridge/*.cc>",
+      "+<tensorflow/lite/micro/kernels/*.cc>",
+      "-<tensorflow/lite/micro/kernels/**_test.cc>",
+      "-<tensorflow/lite/micro/kernels/esp_nn/>",
+      "+<tensorflow/lite/kernels/kernel_util.cc>",
+      "+<tensorflow/lite/kernels/internal/**/*.cc>",
+      "-<tensorflow/lite/kernels/internal/**_test.cc>",
+      "+<tensorflow/lite/core/api/*.cc>",
+      "+<tensorflow/lite/core/c/common.cc>",
+      "+<tensorflow/compiler/mlir/lite/core/api/*.cc>",
+      "+<tensorflow/compiler/mlir/lite/schema/*.cc>"
+    ],
+    "flags": [
+      "-DTF_LITE_STATIC_MEMORY",
+      "-I../../deps/esp-tflite-micro/third_party/flatbuffers/include",
+      "-I../../deps/esp-tflite-micro/third_party/gemmlowp",
+      "-I../../deps/esp-tflite-micro/third_party/ruy"
+    ]
+  }
+}

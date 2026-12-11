@@ -15,6 +15,9 @@ typedef void *TaskHandle_t;
 typedef void (*TaskFunction_t)(void *);
 
 // --- Constants -----------------------------------------------------------
+// Number of "cores": the host shim has no core pinning; the count only feeds
+// compile-time validation of task core selections (tskNO_AFFINITY passes).
+#define portNUM_PROCESSORS 1
 #define pdTRUE 1
 #define pdFALSE 0
 #define pdPASS pdTRUE
@@ -26,5 +29,5 @@ typedef void (*TaskFunction_t)(void *);
 #define pdMS_TO_TICKS(x) ((TickType_t) (x))
 #define portMAX_DELAY ((TickType_t) 0xFFFFFFFF)
 
-// task.h pulled in here (the ESP32 framework provides it globally via FreeRTOS.h)
 #include "task.h"
+#include "queue.h"
