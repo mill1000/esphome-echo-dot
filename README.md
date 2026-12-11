@@ -122,3 +122,6 @@ HA play/pause/volume/stop) — `docs/M4.md`.
 M5 (microWakeWord: on-device wake word, VPE-equivalent) implemented — wake
 word detection verified on the unit; gate pending on the acceptance tests +
 the M4-carried AEC residual — `docs/M5.md`.
+M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
+"Alexa" wake word fires on-device and the engine select verified live in HA;
+gate pending on user approval — `docs/M6.md`.

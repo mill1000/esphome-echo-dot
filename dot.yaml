@@ -6,13 +6,23 @@ esphome:
   build_flags:
     - -static-libstdc++
   on_boot:
-    # Start the wake engine at boot (the voice assistant will take over
-    # start/stop management). Priority below micro_wake_word's own
-    # setup priority (AFTER_CONNECTION=100) — setup runs highest-first, so
-    # the default 600 would fire before the component is set up.
+    # Start the wake engine restored from the Wake Engine select (the select's
+    # set_action does not fire on boot restore). Priority below the wake
+    # engines' own setup priority (AFTER_CONNECTION=100) — setup runs
+    # highest-first, so the default 600 would fire before the components are
+    # set up.
     priority: 50
     then:
-      - micro_wake_word.start:
+      - lambda: !lambda |-
+          const bool pryon_engine = id(wake_engine).current_option() == "pryon - Alexa";
+          if (pryon_engine) {
+            id(pryon_wake).set_wake_words_runtime({"ALEXA"});
+            id(pryon_wake).start();
+          } else {
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->enable();
+            id(mww).start();
+          }
 
 external_components:
   - source: external_components
@@ -121,6 +131,38 @@ speaker:
     sample_rate: 48000
     bits_per_sample: 16
 
+# OEM Pryon wake engine (Amazon's on-device keyword spotter, libpryon.so).
+# Mutually exclusive with micro_wake_word — the Wake Engine select below
+# switches between them live. Fires the same wake signal mww uses: the
+# detected word's name ("ALEXA" wake, "STOP" the OEM cancellation keyword).
+pryon:
+  id: pryon_wake
+  # Wake-word sensitivity mapping: "Wake word sensitivity" select option ->
+  # Pryon sensitivityValue ([-10, 10]; higher = more sensitive, 0 = model
+  # default). Keys must match the select's options; applied live via
+  # set_sensitivity_level(). Tune the values to taste.
+  sensitivity_levels:
+    "Slightly sensitive": -4
+    "Moderately sensitive": 0
+    "Very sensitive": 4
+  on_wake_word_detected:
+    - logger.log:
+        level: INFO
+        format: "Pryon wake engine detected: '%s'"
+        args: ["wake_word.c_str()"]
+    # Visual pulse on the LED ring (smoke test; the voice assistant will
+    # drive the listening animation instead).
+    - light.turn_on:
+        id: ring_light
+        state: true
+        color: 0x00ff00
+        brightness: 100%
+        transition_length: 0s
+    - delay: 300ms
+    - light.turn_off:
+        id: ring_light
+        transition_length: 0s
+
 # On-device wake word detection
 micro_wake_word:
   id: mww
@@ -154,6 +196,49 @@ micro_wake_word:
         transition_length: 0s
 
 select:
+  # Wake engine + word in a single select: each option pairs an engine with
+  # its wake word ("pryon - Alexa", "mww - Okay Nabu"). The option list is
+  # fixed on purpose — HA learns a select's options only at connection (in
+  # reply to its ListEntitiesRequest) and there is no device-initiated way to
+  # republish them, so it must not change at runtime (a state outside the
+  # list HA knows renders as "unknown"). Switching is live: the old engine is
+  # stopped first and we wait for it to be fully stopped — mww's stop is
+  # asynchronous (its task stops the shared microphone on exit), so starting
+  # the new engine immediately would race the mic teardown.
+  - platform: template
+    name: "Wake Engine"
+    id: wake_engine
+    optimistic: true
+    restore_value: true
+    initial_option: "pryon - Alexa"
+    entity_category: config
+    options:
+      - "pryon - Alexa"
+      - "mww - Okay Nabu"
+    set_action:
+      - lambda: !lambda |-
+          const bool pryon_engine = (x == "pryon - Alexa");
+          if (pryon_engine) {
+            id(mww).stop();
+          } else {
+            id(pryon_wake).stop();
+          }
+      - wait_until:
+          timeout: 5s
+          condition:
+            lambda: !lambda |-
+              return (x == "pryon - Alexa") ? !id(mww).is_running() : !id(pryon_wake).is_running();
+      - lambda: !lambda |-
+          const bool pryon_engine = (x == "pryon - Alexa");
+          if (pryon_engine) {
+            id(pryon_wake).set_wake_words_runtime({"ALEXA"});
+            id(pryon_wake).start();
+          } else {
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->enable();
+            id(mww).start();
+          }
+
   # Wake-word sensitivity
   - platform: template
     name: "Wake word sensitivity"
@@ -182,6 +267,10 @@ select:
             ESP_LOGD("mww", "Wake word sensitivity '%s' -> okay_nabu cutoff %u",
                      sensitivity.c_str(), cutoff);
           }
+          // pryon: the option name is looked up in the component's
+          // sensitivity_levels mapping. Stored for the next start() if pryon
+          // isn't running (no decoder to rebuild).
+          id(pryon_wake).set_sensitivity_level(sensitivity);
 
 sendspin:
   id: sendspin_hub
@@ -208,10 +297,13 @@ media_player:
     # way otherwise. The voice assistant's TTS state will gate this instead.
     on_play:
       - micro_wake_word.enable_model: stop
+      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(true);
     on_idle:
       - micro_wake_word.disable_model: stop
+      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(false);
     on_pause:
       - micro_wake_word.disable_model: stop
+      - lambda: !lambda id(pryon_wake).set_stop_word_enabled(false);
     # TODO announcement_pipeline when TTS is implemented
     # announcement_pipeline:
     #   speaker: announcement_resampling_speaker

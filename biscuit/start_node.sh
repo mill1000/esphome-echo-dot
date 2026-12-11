@@ -83,7 +83,7 @@ fi
 
 # Start the process in the background
 echo "Launching daemon: $DAEMON"
-HOME=$PREFSDIR nohup "$DAEMON" >>"$LOG" 2>&1 </dev/null &
+HOME=$PREFSDIR nohup "$DAEMON" >"$LOG" 2>&1 </dev/null &
 
 sleep 3
 
