@@ -17,6 +17,8 @@
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 
+#include "libmixer.h"
+
 namespace esphome::biscuit {
 
 static const char *const AUDIO_TAG = "oem_audio";
@@ -32,22 +34,29 @@ static const char *const DEFAULT_CAPTURE_STREAM = "micAsr";
 /// Main content playback path (TTS + media).
 static const char *const DEFAULT_PLAYBACK_STREAM = "Music";
 
-/// The resolved libmixerAPI symbols. Only what the capture/playback paths need.
+/// The resolved libmixerAPI symbols — the pointers dlsym fills in
+/// (BiscuitAudioComponent::mixer_load), covering what the capture/playback
+/// paths need. Every member's type is derived from libmixer.h
+/// (`decltype(&MixerOpenRecCh)` and friends), so a pointer can never carry a
+/// signature that disagrees with the documented ABI; only the dlsym symbol
+/// name beside it can, and that shows up as a null pointer, which loaded()
+/// rejects. These are never linked against — the library is dlopen'ed at
+/// runtime and is not in the build.
 struct MixerApi {
   void *handle{nullptr};
   // capture
-  void *(*open_rec)(const char *, int) {nullptr};
-  void *(*get_buf_rec)(void *, int *, uint32_t *, uint32_t *) {nullptr};
-  int (*release_buf_rec)(void *){nullptr};
+  decltype(&MixerOpenRecCh) open_rec{nullptr};
+  decltype(&MixerGetBufRecTimed) get_buf_rec{nullptr};
+  decltype(&MixerReleaseBufRec) release_buf_rec{nullptr};
   // playback
-  void *(*open_play)(int, int, uint32_t, uint32_t, const char *) {nullptr};
-  void *(*get_buf_play)(void *, int *, uint32_t *) {nullptr};
-  int (*release_buf_play)(void *, uint32_t){nullptr};
+  decltype(&MixerOpenPlayAdv) open_play{nullptr};
+  decltype(&MixerGetBufPlay) get_buf_play{nullptr};
+  decltype(&MixerReleaseBufPlay) release_buf_play{nullptr};
   // shared
-  void (*close)(void *){nullptr};
-  int (*get_rate)(void *){nullptr};
-  int (*get_num_ch)(void *){nullptr};
-  int (*get_bits)(void *){nullptr};
+  decltype(&MixerClose) close{nullptr};
+  decltype(&MixerGetRate) get_rate{nullptr};
+  decltype(&MixerGetNumCh) get_num_ch{nullptr};
+  decltype(&MixerGetSampleSizeBits) get_bits{nullptr};
   bool loaded() const {
     return this->handle != nullptr && this->open_rec != nullptr && this->open_play != nullptr && this->close != nullptr;
   }
@@ -113,8 +122,8 @@ class BiscuitAudioComponent final : public Component {
   uint32_t playback_rate_{48000};
   uint8_t playback_channels_{2};
 
-  void *rec_handle_{nullptr};
-  void *play_handle_{nullptr};
+  MixerDataTrans *rec_handle_{nullptr};
+  MixerDataTrans *play_handle_{nullptr};
   std::atomic<bool> capture_stopping_{false};
   /// Guards rec_handle_/capture_refs_ (and serialises reads against open/close).
   std::mutex capture_mu_;

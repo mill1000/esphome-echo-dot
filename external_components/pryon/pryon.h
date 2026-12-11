@@ -3,7 +3,7 @@
 // Host port: this component is device-only (OEM Pryon engine on the biscuit
 // daemon); there is no ESP32 build of it, so no USE_ESP32 guards.
 
-#include "pryon_api.h"
+#include "libpryon.h"
 
 #include "esphome/components/microphone/microphone_source.h"
 

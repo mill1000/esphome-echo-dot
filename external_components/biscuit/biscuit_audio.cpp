@@ -48,17 +48,20 @@ bool BiscuitAudioComponent::mixer_load() {
     ESP_LOGE(AUDIO_TAG, "dlopen(%s): %s", MIXER_LIB, dlerror());
     return false;
   }
+  // The symbol names are the declared names in libmixer.h; the pointer types
+  // come from the members (derived from those declarations), so nothing here
+  // restates a signature.
   auto S = [&](const char *n) { return dlsym(this->api_.handle, n); };
-  this->api_.open_rec = (decltype(this->api_.open_rec)) S("MixerOpenRecCh");
-  this->api_.get_buf_rec = (decltype(this->api_.get_buf_rec)) S("MixerGetBufRecTimed");
-  this->api_.release_buf_rec = (decltype(this->api_.release_buf_rec)) S("MixerReleaseBufRec");
-  this->api_.open_play = (decltype(this->api_.open_play)) S("MixerOpenPlayAdv");
-  this->api_.get_buf_play = (decltype(this->api_.get_buf_play)) S("MixerGetBufPlay");
-  this->api_.release_buf_play = (decltype(this->api_.release_buf_play)) S("MixerReleaseBufPlay");
-  this->api_.close = (decltype(this->api_.close)) S("MixerClose");
-  this->api_.get_rate = (decltype(this->api_.get_rate)) S("MixerGetRate");
-  this->api_.get_num_ch = (decltype(this->api_.get_num_ch)) S("MixerGetNumCh");
-  this->api_.get_bits = (decltype(this->api_.get_bits)) S("MixerGetSampleSizeBits");
+  this->api_.open_rec = reinterpret_cast<decltype(this->api_.open_rec)>(S("MixerOpenRecCh"));
+  this->api_.get_buf_rec = reinterpret_cast<decltype(this->api_.get_buf_rec)>(S("MixerGetBufRecTimed"));
+  this->api_.release_buf_rec = reinterpret_cast<decltype(this->api_.release_buf_rec)>(S("MixerReleaseBufRec"));
+  this->api_.open_play = reinterpret_cast<decltype(this->api_.open_play)>(S("MixerOpenPlayAdv"));
+  this->api_.get_buf_play = reinterpret_cast<decltype(this->api_.get_buf_play)>(S("MixerGetBufPlay"));
+  this->api_.release_buf_play = reinterpret_cast<decltype(this->api_.release_buf_play)>(S("MixerReleaseBufPlay"));
+  this->api_.close = reinterpret_cast<decltype(this->api_.close)>(S("MixerClose"));
+  this->api_.get_rate = reinterpret_cast<decltype(this->api_.get_rate)>(S("MixerGetRate"));
+  this->api_.get_num_ch = reinterpret_cast<decltype(this->api_.get_num_ch)>(S("MixerGetNumCh"));
+  this->api_.get_bits = reinterpret_cast<decltype(this->api_.get_bits)>(S("MixerGetSampleSizeBits"));
   if (!this->api_.loaded()) {
     ESP_LOGE(AUDIO_TAG, "missing mixer symbols: %s", dlerror());
     dlclose(this->api_.handle);

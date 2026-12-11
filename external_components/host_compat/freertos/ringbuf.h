@@ -13,7 +13,7 @@ extern "C" {
 
 typedef struct StaticRingbuffer_t *RingbufHandle_t;
 
-// The static structure is an opaque handle; the implementation (freertos_shim.cpp)
+// The static structure is an opaque handle; the implementation (freertos_ringbuf.cpp)
 // heap-allocates its state and returns this structure as the handle.
 typedef struct StaticRingbuffer_t {
   void *impl;

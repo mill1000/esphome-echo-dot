@@ -2,7 +2,7 @@
 // Host compat: FreeRTOS queue API. Declarations only — kept C-compatible so
 // FreeRTOS.h can pull it in (FreeRTOS.h is force-included into every translation
 // unit, including C ones, which have no C++ standard headers). The
-// std::mutex/std::deque-backed implementation lives in freertos_shim.cpp.
+// std::mutex/std::deque-backed implementation lives in freertos_queue.cpp.
 
 #include "FreeRTOS.h"
 

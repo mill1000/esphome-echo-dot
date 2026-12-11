@@ -28,15 +28,24 @@ added to the build and available for linking.
   wrapper — its own manifest works as-is, so the `file://` repo points straight at
   `deps/ArduinoJson`.
 
-- **`freertos_shim.cpp` + `freertos/` (`FreeRTOS.h`, `event_groups.h`,
-  `queue.h`, `ringbuf.h`, `task.h`) + `esphome/core/static_task.h` +
-  `esp_err.h`** — a host implementation of the FreeRTOS API surface the stock
-  audio/wake components use (`xEventGroup*` bit ops incl. timeout waits,
-  `xQueue*` incl. reset, `xRingbuffer*`, `vTaskDelay`/`vTaskSuspend`/
-  `vTaskResume`, `portNUM_PROCESSORS`, `esphome::StaticTask`), backed by
-  `std::thread` + condition variables, so they compile on host with only their
-  `USE_ESP32` guards stripped. `FreeRTOS.h` is force-included into **C** TUs,
-  so the shim headers must stay C-compatible (C++ lives in `freertos_shim.cpp`).
+- **`freertos/` (`FreeRTOS.h`, `event_groups.h`, `queue.h`, `ringbuf.h`,
+  `task.h`) + `esphome/core/static_task.h` + `esp_err.h`** — a host
+  implementation of the FreeRTOS API surface the stock audio/wake components
+  use (`xEventGroup*` bit ops incl. timeout waits, `xQueue*` incl. reset,
+  `xRingbuffer*`, `vTaskDelay`/`vTaskSuspend`/`vTaskResume`,
+  `portNUM_PROCESSORS`, `esphome::StaticTask`), backed by `std::thread` +
+  condition variables, so they compile on host with only their `USE_ESP32`
+  guards stripped. `FreeRTOS.h` is force-included into **C** TUs, so the shim
+  headers must stay C-compatible — all the C++ lives in the `.cpp` files below.
+
+- **`freertos_task.cpp`, `freertos_queue.cpp`, `freertos_events.cpp`,
+  `freertos_ringbuf.cpp`** — the shim implementations, one translation unit per
+  shim header: task API + park-on-retire + `~StaticTask`, queues, event groups,
+  and the zero-copy ring buffer respectively. Each keeps its implementation
+  state (`ShimQueue`, `EventGroup`, `RingbufImpl`) file-local in an anonymous
+  namespace; the only cross-TU hooks are the two park functions declared in
+  `esphome/core/static_task.h`. ESPHome compiles every `.cpp` in the component
+  directory, so no build wiring is needed.
 
 - **`__init__.py`** — a component driven by a YAML list. The set of libraries is
   declared once in dot.yaml:
