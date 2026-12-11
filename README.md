@@ -52,35 +52,37 @@ state, never committed (see `.gitignore` and PLAN.md §5).
 ## Running the node on the unit (development)
 
 Requires the rooted unit attached over USB with adb working (device facts:
-PLAN.md §2). Build, then provision Wi-Fi (user-supplied credentials — hidden
-SSIDs work), then run the daemon:
+PLAN.md §2). Build (`bash scripts/build`, the canonical artifact is
+`build/dot/dot`), provision Wi-Fi (user-supplied credentials — hidden
+SSIDs work), then start the node:
 
 ```sh
 biscuit/provision.sh <ssid> <psk> [--hidden]
 adb push build/dot/dot /data/local/tmp/dot
+adb push biscuit/start_node.sh /data/local/tmp/ && adb shell sh /data/local/tmp/start_node.sh
 ```
 
-Run the daemon in the foreground (logs on this terminal), or detached (logs
-on the device):
+The last line is the whole start procedure: it stops the ten OEM
+user-space services that own the satellite's control surfaces (ring,
+keys, volume, mute), verifies they are down, and launches the daemon
+(`docs/M2.5.md`). Launching the daemon alone leaves the OEM services
+running and they contest the ring/keys/volume — the stop phase is part
+of the dev procedure, not an extra. Re-run it after any reboot: the
+unit boots into stock state (OEM services auto-start, no daemon), and
+the dev-form Wi-Fi provisioning reverts to the OEM Wi-Fi state as well
+(mechanism and reboot behavior: `docs/M1.md`). For debugging, pass
+`--foreground` to the start script: the daemon runs attached to the adb
+session with logs on the terminal, and dies with the session.
 
-```sh
-adb shell "ESPHOME_PREFDIR=/data/local/dot /data/local/tmp/dot"
-```
-
-```sh
-adb shell "ESPHOME_PREFDIR=/data/local/dot nohup /data/local/tmp/dot >/data/local/dot/dot.log 2>&1 &"
-```
-
-`ESPHOME_PREFDIR` must point at a writable directory — the unit's rootfs is
-read-only and ESPHome's default (`~/.esphome/prefs`) fails without it.
-Expect one benign linker warning line (`DT_FLAGS_1`) at start — the unit
-*requires* PIE (non-PIE builds are rejected at load) and its 2016 linker
-does not know the flag. Logs go to stdout (the ESPHome `logger` component);
-viewable in HA over the API, or in the redirected file when detached. The
-provisioning is dev-form: a reboot restores the OEM Wi-Fi state and the
-in-memory firewall rules — re-run provisioning and launch (mechanism and
-reboot behavior: `docs/M1.md`). Nothing is installed on the unit during development
-(install/boot story is M8).
+The start script points the daemon's prefs at `/data/local/dot` (the
+unit's rootfs is read-only; ESPHome's default prefs dir fails without a
+writable one). Expect one benign linker warning line (`DT_FLAGS_1`) at
+start — the unit *requires* PIE (non-PIE builds are rejected at load)
+and its 2016 linker does not know the flag. Logs go to stdout (the
+ESPHome `logger` component): on the terminal in `--foreground` mode, in
+`/data/local/dot/dot.log` detached, and viewable in HA over the API.
+Nothing is installed on the unit during development (install/boot story
+is M8).
 
 ## Repository layout
 
@@ -91,7 +93,8 @@ tools-requirements.txt          venv tool pins (esphome + formatters)
 scripts/                        bootstrap.py / env.sh / artifacts.py / build / format
 external_components/            device-specific components (incl. overrides
                                 of ESPHome internals — map in docs/M0.md §6)
-biscuit/                        device layer (dev provisioning from M1; install/config at M8)
+biscuit/                        device layer (provisioning + node start,
+                                docs/M2.5.md; install/config at M8)
 deps/                           third-party source as pinned git submodules
 docs/                           one file per milestone (M0.md … M9.md)
 build/  models/  references/    local state / artifacts — gitignored
@@ -103,3 +106,8 @@ secrets.yaml                    ESPHome secrets (api key, M1) — gitignored
 M0 (project structure, build system & tooling) complete — `docs/M0.md`.
 M1 (Wi-Fi on the device + the minimal node running) complete, gate passed —
 `docs/M1.md`.
+M2 (device controls: ring, keys, latch, volume) implementation complete,
+gate pending — `docs/M2.md`.
+M2.5 (control handoff: OEM services off, daemon in control) complete —
+true stock-boot acceptance passed; the user's Wi-Fi + HA entity check is
+the remaining gate item — `docs/M2.5.md`.
