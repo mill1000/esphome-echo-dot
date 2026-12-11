@@ -16,6 +16,13 @@ whole reason the unit hears across the room and over music. We never replace,
 modify, or bypass them.  The satellite gets the OEM pipeline's
 room-quality audio processing for the free.
 
+**Two layers, cleanly split** (settled during M2): the daemon is a *pure
+device layer* — it exposes the hardware to ESPHome (buttons, latch, ring,
+volume, jack) and owns no behavior. What a press *means*, what the ring
+*shows*, and how volume *steps* are the *assistant layer*: ESPHome
+automations and the voice pipeline built on top of the exposed entities
+(M3–M7). The device layer exposes; the assistant layer decides.
+
 Rooting the device is out of scope and already accomplished.
 There will be post-root device setup — disabling the Amazon services,
 provisioning Wi-Fi, launching the daemon process — is in scope (§4).
@@ -35,8 +42,10 @@ provisioning Wi-Fi, launching the daemon process — is in scope (§4).
     model; Pryon engine → the OEM stop keyword (whatever it gives us). Only the
     active engine runs; the stop check is gated on playback so it only cancels
     a reply.
-- **Entities**: `light` (the LED ring), `mute` switch, `event` for the
-  action-button press, media player, and the voice-assistant-related entities
+- **Entities**: `light` (the LED ring), `mute` switch, a level
+  `binary_sensor` for the action button (ON while held; ESPHome's
+  on_press/on_release/on_click/on_double_click triggers work on it
+  unmodified), media player, and the voice-assistant-related entities
   (assistant, wake engine/word `select`s).
 - **Sendspin / Music Assistant** — in scope (the media player entity uses
   Sendspin).
@@ -170,11 +179,14 @@ OEM firmware reflash.
 
 **Milestone ownership.** M1 exercises outcomes 4–6 only, in minimal form
 (Wi-Fi + minimal node; it does **not** touch the Amazon voice services, the
-AFE, or the mic). M3 owns outcomes 1–3 (the audio pipeline needs the daemon to
-be the single user-space consumer of capture and to drive AFE state). M8
-completes the boot story: outcome 2 (boot launch with restart), 7 (reboot
-persistence), and 8 (revert path), packaged as the installable artifact and
-verified on a fresh root.
+AFE, or the mic). M2.5 establishes the dev-stage handoff M3's audio work
+presupposes: the OEM user-space services stopped in-session and the daemon in
+control (the "stop" half of outcome 1 — boot-time prevention and daemon
+auto-launch remain M8's). M3 owns outcomes 1–3 (the audio pipeline needs the
+daemon to be the single user-space consumer of capture and to drive AFE
+state). M8 completes the boot story: outcome 2 (boot launch with restart), 7
+(reboot persistence), and 8 (revert path), packaged as the installable
+artifact and verified on a fresh root.
 
 ---
 
@@ -263,22 +275,60 @@ approves.**
 
 ### M2 — Device controls & hardware enumeration
 
-**Goal:** every device control is enumerated, recorded, and basic-functioning
-before the audio pipeline is built.
+**Goal:** every device control is enumerated, recorded, and exposed to
+ESPHome as plain entities before the audio pipeline is built. The daemon
+stays a pure device layer (§0): it exposes; it does not decide what the
+controls mean.
 
 **Exploration / build — the agent finds this out:**
 - Enumerate and record the hardware facts: the LED ring driver, the volume
   control path, the mic-mute latch (button + audio path), the button
   inputs (mute, vol up, vol down, action, 3.5mm input detect).
-- Wire the minimal controls: the LED ring reflects device state, including an
-  error indication (e.g. HA unreachable) — the agent proposes the
-  state→lighting map and the user approves it at the gate; the volume control
-  and the mic-mute button respond; the action button registers a press.
+- Expose the controls as plain entities: the LED ring as a `light`; volume as
+  a `number` (LIPC get/set); the mic-mute latch as a `switch` with two-way
+  drive (a physical press and an HA write both settle the physical latch);
+  the keys as level `binary_sensor`s. The state→lighting map (including the
+  error indication, e.g. HA unreachable) and the key semantics (step size,
+  repeat) are assistant-layer behavior — M7 — not the device layer's.
 
-**Acceptance (the gate):** the LED ring lights, follows state, and shows the
-error state; volume changes at the hardware level; the mute latch flips; the
-action button registers a press — and every finding is recorded in `docs/`.
-**User approval**.
+**Acceptance (the gate):** the LED ring lights from HA; volume changes at the
+hardware level; the mute latch flips in both directions (press and HA write,
+LED and audio-path mute coherent); the keys and the jack read as sensors —
+and every finding is recorded in `docs/`. **User approval**.
+
+### M2.5 — Control handoff: OEM services off, daemon in control
+
+**Goal:** a repeatable script (or other means) that stops the OEM user-space
+services and launches the daemon, so a single command hands control of the
+device to the satellite — the M2 dev state (services stopped by hand) made
+reproducible by the user after any reboot.
+
+**Exploration / build — the agent finds this out:**
+- The full set of OEM services that own the satellite's control surfaces —
+  M2 identified ten (`acebuttond`, `ledcontroller`, `puffin`, `puffinmrmd`,
+  `aceinputmanager`, `ace_eventmgr`, `aceusagestatd`, `usagestat_protod`,
+  `smarthomed`, `neo-coordinator`) — and the stop mechanism that keeps them
+down in-session, including `ledcontroller`, which auto-restarts
+  (docs/M2.md §8).
+- The script's shape and home (the device layer, `biscuit/`), how it is
+  invoked (USB/adb is in hand for dev; on-device execution is preferable if
+  it works), how it stops the services and launches the daemon (prefs
+  directory, dev launch), and how it verifies the handoff.
+- What "daemon controls the device" is verifiably: the stopped services stay
+down (no resurrection while the daemon runs), and the daemon owns the ring,
+  latch, volume, and inputs with no competing writer (no OEM service
+  rewriting the ring fd, the LIPC props, or the latch state).
+
+**Not in scope here:** preventing the services from auto-restarting at boot,
+launching the daemon at boot, and the installable artifact — those are M8's
+boot story (§4, outcomes 2/7/8). M2.5's findings (which services, the stop
+mechanism, the daemon's launch context) feed it directly.
+
+**Acceptance (the gate):** from a stock boot (OEM services running), one
+command stops the services and starts the daemon, and the device is
+satellite-controlled (the entities work; no OEM service resurrection or
+dual-writer on the control surfaces) — and the findings are recorded in
+`docs/`. **User approval**.
 
 ### M3 — Audio pipeline + OEM audio front end
 
@@ -338,8 +388,8 @@ action button registers a press — and every finding is recorded in `docs/`.
 
 - `dot.yaml`: the M3 audio component + mww (+ pryon) + `voice_assistant`
   (`use_wake_word: true`) + `api`. Entities: `light` (ring), `mute` switch,
-  action-button `event`, media player (Sendspin, M4); the wake engine/word
-  selects carried from M6.
+  action-button `binary_sensor` (level, §1), media player (Sendspin, M4); the
+  wake engine/word selects carried from M6.
 - The ring shows the error state while HA is unreachable.
 - Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
   ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
@@ -424,7 +474,8 @@ action button registers a press — and every finding is recorded in `docs/`.
 |---|---|
 | M0 | fresh workspace builds the minimal node; findings recorded |
 | M1 | user adds the node; switch toggles live |
-| M2 | controls enumerate + basic-function; LED error state works |
+| M2 | controls enumerated + exposed as plain entities; findings recorded |
+| M2.5 | one command: OEM services stopped and stay down; daemon in control |
 | M3 | loopback + no false wake; daemon single user-space consumer of AFE output |
 | M4 | Sendspin music end-to-end from Music Assistant; ducking works |
 | M5 | wake fires; stop cancels |
