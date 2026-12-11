@@ -101,7 +101,7 @@ revision live in a manifest the build verifies at the milestone that consumes
 them (§6, M5).
 
 **Rules of use for references:** they answer questions about the unit and the
-product — what the OEM front end does, what the VPE looks like in HA — not
+product — what the OEM pipeline does, what the VPE looks like in HA — not
 how to build it. The agent derives its own implementation and records its
 findings.
 
@@ -143,7 +143,7 @@ OEM firmware reflash.
 1. **Amazon voice client disabled** — the user-space Amazon/Alexa voice
    services (the processes that consume capture and own wake/utterance state)
    are stopped and prevented from auto-restarting at boot. The low-level audio
-   front end (AFE: echo cancellation, beamforming, VAD, gain) and the mixer
+   pipeline (AFE: echo cancellation, beamforming, VAD, gain) and the mixer
    keep running exactly as before — never stopped, no firmware or DSP changes,
    no config changes. Verified: no Amazon voice processes in `ps`, and the AFE
    still produces processed capture (exercised in M3).
@@ -157,7 +157,7 @@ OEM firmware reflash.
    AFE must not sit in a stale utterance/listening state that would mute or
    degrade capture: at idle it runs in a clean full-gain listening state. The
    daemon actively drives the utterance/listening state from voice activity
-   (M3).
+   (M7).
 4. **Wi-Fi provisioned** — the device holds a LAN lease and stays connected
    across reboots. Wi-Fi credentials are user-supplied at setup time — never
    in the repo, never in the build, never in the ESPHome config; they live on
@@ -330,18 +330,22 @@ satellite-controlled (the entities work; no OEM service resurrection or
 dual-writer on the control surfaces) — and the findings are recorded in
 `docs/`. **User approval**.
 
-### M3 — Audio pipeline + OEM audio front end
+### M3 — OEM audio pipeline
 
 - External component: capture (16 kHz mono s16) + TTS playback via the OEM
-  mixer; AFE utterance/listening state gated on voice state; coherent hardware
-  mic-mute (button + audio path). Software ducking on the music write path
-  moves with the media player (M4).
+  mixer; the daemon is the single user-space consumer of AFE output. The AFE's
+  echo cancellation (playback cancelled from capture) is verified here. The AFE
+  utterance/listening state and the coherent hardware mic-mute are deferred to
+  M7 (voice-pipeline-adjacent — inert without a wake→record→TTS consumer).
+  Software ducking on the music write path moves with the media player (M4).
 - The reference project (echo-dot-assist, §3) demonstrates the mixer/AFE
   bindings on this unit; the agent confirms them against the unit before
   adopting (§8).
-- Acceptance: loopback (record → play back); silence/non-wake speech quiet;
-  TTS playing no false wake; the daemon is the single user-space consumer of
-  AFE output (the disabled Amazon voice client consumes no capture) —
+- Acceptance: loopback (record → play back); the daemon is the single user-space
+  consumer of AFE output (the disabled Amazon voice client consumes no capture);
+  playback cancelled from capture (echo cancellation — the mechanism behind
+  no-false-wake). The behavioral items (silence/non-wake quiet,
+  TTS-playing-no-false-wake) are exercised with the wake engine in M5/M7.
   **user approval**.
 
 ### M4 — Sendspin media player (host)
@@ -390,6 +394,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
   (`use_wake_word: true`) + `api`. Entities: `light` (ring), `mute` switch,
   action-button `binary_sensor` (level, §1), media player (Sendspin, M4); the
   wake engine/word selects carried from M6.
+- Carried from M3 (inert without a wake→record→TTS consumer): the AFE
+  utterance/listening state (gated on voice state) + the coherent hardware
+  mic-mute (button + audio path).
 - The ring shows the error state while HA is unreachable.
 - Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
   ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
@@ -455,7 +462,7 @@ dual-writer on the control surfaces) — and the findings are recorded in
   — the agent confirms which components on this build (§6, M0).
 - On-device mww inference works on this host build, stably — §6, M5 is the
   gate; nothing is inherited from any prior attempt.
-- The OEM wake library and the audio front end behave as the reference
+- The OEM wake library and the audio pipeline behave as the reference
   documents — the reference demonstrates the mixer/AFE/mute/button/ring
   bindings on this unit; **the agent confirms every binding against the unit
   before adopting it** (§3).
@@ -476,9 +483,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
 | M1 | user adds the node; switch toggles live |
 | M2 | controls enumerated + exposed as plain entities; findings recorded |
 | M2.5 | one command: OEM services stopped and stay down; daemon in control |
-| M3 | loopback + no false wake; daemon single user-space consumer of AFE output |
+| M3 | loopback; daemon single user-space consumer of AFE output; playback cancelled from capture (echo cancellation) |
 | M4 | Sendspin music end-to-end from Music Assistant; ducking works |
-| M5 | wake fires; stop cancels |
+| M5 | wake fires; stop cancels; TTS playing → no false wake |
 | M6 | OEM words fire; engine/word selects live |
 | M7 | voice turn end-to-end; all entities work |
 | M8 | CLI install + Wi-Fi config; fresh boot, zero manual steps; user adds by IP |
