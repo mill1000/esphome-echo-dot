@@ -1,0 +1,12 @@
+# Local — never committed (PLAN.md §5)
+build/
+models/
+references/
+secrets.yaml
+
+# Tooling state
+.venv/
+.esphome/
+.ruff_cache/
+__pycache__/
+*.pyc

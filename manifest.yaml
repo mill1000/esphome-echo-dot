@@ -1,0 +1,23 @@
+# Binary-artifact integrity manifest (PLAN.md §3, §6 M0).
+#
+# Binary artifacts are never committed or delivered: scripts/artifacts.py
+# downloads them at setup time and verifies size + sha256 against this file
+# before use. This manifest is the record; the build trusts nothing that is
+# not pinned here.
+#
+# Schema (consumed by scripts/artifacts.py — keep it flat, two levels):
+#   <artifact>:
+#     version:  human-readable version / source revision
+#     url:      fetch location
+#     size:     exact byte size
+#     sha256:   sha256 of the downloaded file
+#     sha1:     optional — the publisher's official checksum (cross-check)
+#     kind:     unpack-ndk | binary
+
+android-ndk:
+  version: "r30 (30.0.16248370, LTS)"
+  url: "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
+  size: 738633529
+  sha1: "5107f898313790e449e87eee2183d9a20602dee9"
+  sha256: "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"
+  kind: unpack-ndk
