@@ -336,7 +336,7 @@ action button registers a press — and every finding is recorded in `docs/`.
 
 ### M7 — HA voice turn (the product)
 
-- `dot.yaml`: `amazon_audio` + mww (+ pryon) + `voice_assistant`
+- `dot.yaml`: the M3 audio component + mww (+ pryon) + `voice_assistant`
   (`use_wake_word: true`) + `api`. Entities: `light` (ring), `mute` switch,
   action-button `event`, media player (Sendspin, M4); the wake engine/word
   selects carried from M6.
@@ -351,6 +351,8 @@ action button registers a press — and every finding is recorded in `docs/`.
   consists of — adding the device to HA (add-by-IP) is always a separate,
   user-driven task, never part of the CLI. There is no in-place update or OTA
   at this time — the CLI install is the only update path.
+- The install layout includes a writable state directory for the daemon's
+  prefs (`ESPHOME_PREFDIR` — the unit's rootfs is read-only; M0 §2).
 - Completes the §4 boot story: the daemon launches at boot (outcome 2, with a
   restart mechanism), survives reboots (outcome 7), and the path to stock
   works (outcome 8) — packaged as the installable artifact and verified on a
@@ -363,9 +365,9 @@ action button registers a press — and every finding is recorded in `docs/`.
 ### M9 — mDNS (late-term)
 
 - The satellite becomes discoverable by name on the LAN (mDNS), in addition to
-  add-by-IP. Feasibility on this host target is an open question — the agent
-  verifies it, or defines the mechanism that gets us there. Not required for
-  the product; does not gate M0–M8.
+  add-by-IP. M0 verified the ESPHome `mdns` component is a no-op stub on the
+  host target; the potential path is an external component that interfaces
+  with the host OS. Not required for the product; does not gate M0–M8.
 - Acceptance: mDNS discovery works (or the feasible path is defined and
   recorded) — **user approval**.
 
