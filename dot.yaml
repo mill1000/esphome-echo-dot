@@ -5,21 +5,15 @@
 # Grows per milestone (PLAN.md §6).
 esphome:
   name: dot
+  # Link static libc++ to avoid having to deliver additional dependencies
   build_flags:
-    # Static libc++ (NDK clang: -static-libstdc++ selects the libc++ static
-    # archive). The only runtime libraries left are the device's own bionic
-    # (libc/libm/libdl at /system/lib) — no bundled libraries to ship.
     - -static-libstdc++
-    # Declare the bionic shims in every translation unit (the definition is
-    # compiled from external_components/bionic_shims). The path is resolved
-    # against the generated src include root, so it works from any workspace.
-    - -include src/esphome/components/bionic_shims/bionic_shims.h
 
 external_components:
-  # Local source: one component per subdirectory of external_components/.
   - source: external_components
 
-bionic_shims:  # bionic API-25 compatibility shims (external_components/)
+# Android API-25 bionic compatibility
+bionic_compat:
 
 host:
   # Dummy MAC identifying this node to Home Assistant. The host platform has

@@ -1,21 +1,16 @@
-/* Bionic compatibility shims for the biscuit host build.
+/* Bionic compatibility for the biscuit host build.
  *
  * The unit runs Android 7.1.2 (API 25). Its bionic lacks
- * pthread_getname_np (added in API 26), which ESPHome's host logger
+ * pthread_getname_np, which ESPHome's host logger
  * (components/logger/logger.h) uses to prefix log lines with thread
  * names.
- *
- * This file defines the missing symbol inside the executable. The
- * dynamic linker resolves references to the executable's own symbol
- * table first, and the device's libc.so does not provide the symbol,
- * so the call binds to the definition below. No library to ship.
  *
  * pthread_setname_np already exists in this bionic; ESPHome's host
  * core uses it to name its worker threads, which is what /proc/.../comm
  * (read below) reports.
  */
 
-#include "esphome/components/bionic_shims/bionic_shims.h"
+#include "esphome/components/bionic_compat/bionic_compat.h"
 
 #if defined(__ANDROID__) && __ANDROID_API__ < 26
 
