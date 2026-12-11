@@ -109,19 +109,19 @@ secrets.yaml                    ESPHome secrets (api key, M1) — gitignored
 M0 (project structure, build system & tooling) complete — `docs/M0.md`.
 M1 (Wi-Fi on the device + the minimal node running) complete, gate passed —
 `docs/M1.md`.
-M2 (device controls: ring, keys, latch, volume) implementation complete,
-gate pending — `docs/M2.md`.
+M2 (device controls: ring, keys, latch, volume) implementation complete
+(pivoted design), gate passed — `docs/M2.md`.
 M2.5 (control handoff: OEM services off, daemon in control) complete —
-true stock-boot acceptance passed; the user's Wi-Fi + HA entity check is
-the remaining gate item — `docs/M2.5.md`.
+true stock-boot acceptance passed; Wi-Fi provisioning and HA entity check
+done; gate passed — `docs/M2.5.md`.
 M3 (OEM audio pipeline: capture + playback, daemon as the sole AFE consumer)
 complete — `docs/M3.md`.
 M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
-complete, gate pending on the user-side acceptance tests (MA end-to-end,
-HA play/pause/volume/stop) — `docs/M4.md`.
-M5 (microWakeWord: on-device wake word, VPE-equivalent) implemented — wake
-word detection verified on the unit; gate pending on the acceptance tests;
-the M4-carried AEC residual was resolved at M7 (`docs/M7.md` §5) —
+complete, gate passed (user-side acceptance: MA end-to-end, HA
+play/pause/volume/stop) — `docs/M4.md`.
+M5 (microWakeWord: on-device wake word, VPE-equivalent) complete — wake
+word detection verified on the unit; acceptance tests done; the M4-carried
+AEC residual was resolved at M7 (`docs/M7.md` §5); gate passed —
 `docs/M5.md`.
 M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
 "Alexa" wake word fires on-device and the engine select verified live in HA;
