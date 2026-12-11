@@ -1,9 +1,8 @@
-# esphome-echo-dot — Run ESPHome on a rooted Echo Dot Gen 2
+# esphome-echo-dot
 
-Turn a rooted Amazon Echo Dot Gen 2 (`biscuit`, MT8163, Fire OS 7.1.2) 
-into an ESPHome device and a Home Assistant voice satellite.
-
-Cross-compiles the ESPHome `host` platform with the Android NDK targeting (armeabi-v7a / bionic API 25).
+Turn a rooted Amazon Echo Dot Gen 2 (`biscuit`) into an ESPHome device and 
+a Home Assistant voice satellite by cross-compiling the ESPHome `host` 
+platform with the Android NDK.
 
 ### Features
 * Genuine ESPHome device running on the `host` platform. Customize your Echo Dot with all the familiar automation, scripts and more.
@@ -11,7 +10,7 @@ Cross-compiles the ESPHome `host` platform with the Android NDK targeting (armea
 * Supports on-device wake word via microWakeWord ("Okay Nabu"), or OEM wake engine ("Alexa").
 * Addressable RGB LED Ring. Use existing ESPHome animations or write your own in YAML.
 * Sendspin media player
-* Device controls exposed as native ESPHome entities — buttons as `binary_sensor`, mute as a `switch`, volume on the `media_player`.
+* Device controls exposed as native ESPHome entities. Buttons as `binary_sensor`, mute as a `switch`, volume on the `media_player`.
 
 ## Install on your device
 
