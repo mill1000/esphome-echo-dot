@@ -95,10 +95,12 @@ and gate approvals.
 
 **Third-party dependencies are added as git submodules, pinned by tag or commit.**
 No vendored copies, no in-repo downloads of source. The exception is binary
-artifacts (the NDK, the wake models, the OEM libraries): they are downloaded
-at build time, never committed, never delivered — the hashes and source
-revision live in a manifest the build verifies at the milestone that consumes
-them (§6, M5).
+artifacts (the NDK, the wake models, the OEM libraries, the ffmpeg runtime
+binary): they are downloaded — or built from hash-pinned source (ffmpeg, M4) —
+at build time, never committed, never delivered. The hashes, versions, and
+source revisions live in `manifest.yaml` (repo root), verified by
+`scripts/artifacts.py` at the milestone that consumes them (§6, M5; the ffmpeg
+artifact landed at M4).
 
 **Rules of use for references:** they answer questions about the unit and the
 product — what the OEM pipeline does, what the VPE looks like in HA — not
@@ -196,8 +198,9 @@ artifact and verified on a fresh root.
 ./
   dot.yaml                        # the ESPhome config (grows over milestones)
   secrets.yaml                    # ESPHome secrets (api key) — local, gitignored, never committed
+  manifest.yaml                   # pinned artifact versions/hashes (§3) — verified by scripts/artifacts.py
   external_components/            # device-specific components (host overrides + OEM glue)
-  deps/                           # git submodules, pinned by tag or commit (§3)
+  external_components/host_compat/deps/  # git submodules, pinned by tag or commit (§3; M4)
   build/                          # local artifacts (NDK, libs, models, binaries) — never committed
   models/                         # wake word .tflite files — never committed (integrity-pinned, §6 M5)
   biscuit/                        # device layer (dev provisioning from M1; install/config at M8)
@@ -351,18 +354,28 @@ dual-writer on the control surfaces) — and the findings are recorded in
 ### M4 — Sendspin media player (host)
 
 - External component: the Sendspin media player, ported to the host target.
-  The stock `sendspin` component targets ESP32 I2S; the host variant writes
-  audio frames into the OEM mixer (the same write path as TTS) and exposes the
-  `media_player` entity. Music Assistant is the music source.
-- Software ducking on the music write path: music ducks while reply/TTS plays
-  (testable against the M3 TTS path).
+  The stock `sendspin` component targets ESP32 I2S; the host port writes the
+  OEM **Music stream** (48 kHz stereo s16, the stream's native format) through
+  the stock `mixer`/`resampler`/`speaker_source` components (host ports) and a
+  poll-retry `MixerGetBufPlay`/`release` writer. Music Assistant is the music
+  source.
+- URL media source (as built, VPE-style): `audio_ffmpeg` — a host port driving
+  a hash-pinned static ffmpeg child (§3) for http stream URLs; https deferred
+  (needs a TLS artifact).
+- Single HA-facing media player (VPE layout): the `speaker_source` player; its
+  volume **is** the device master volume (audiod `MainVolume`) — the M2
+  `number: volume` entity is removed.
+- Ducking: provided by the stock `mixer_speaker.apply_ducking` automation
+  action but not wired in `dot.yaml` — there is no TTS engine until M7, so
+  audible ducking folds into M7 (the `mix_input_announce` mixer input is
+  reserved for it).
 - Exploration: how `sendspin` is overridden/ported for host via
   `external_components` (see the M0 note); how Music Assistant discovers and
   configures the device — mDNS is out of scope, so expect manual configuration
   by IP.
 - Acceptance: Music Assistant streams music to the speaker end-to-end via
-  Sendspin; ducking is audible during TTS; play/pause/volume/stop work from
-  the HA media player — **user approval**.
+  Sendspin; play/pause/volume/stop work from the HA media player — **user
+  approval** (ducking verified in M7).
 
 ### M5 — microWakeWord in the daemon
 
@@ -375,6 +388,10 @@ dual-writer on the control surfaces) — and the findings are recorded in
   disabled at reply end). The `stop` model must be confirmed to exist in the
   model collection — verify, don't assume. **mww must be feature-equivalent to
   the VPE** — wake word **and** stop wake word.
+- Carried from M4 (docs/M4.md §6): the OEM AFE only *partially* cancels the
+  48 kHz stereo Music stream (~38% residual). Resolve before the
+  no-false-wake gates — candidates: the `LASP_CMD_NOTIFY_MUSIC_STATUS` LIPC
+  notification (never sent by us), reference-bus processing, AEC convergence.
 - Acceptance: silence → quiet; non-wake speech → quiet; wake word → fires;
   "stop" mid-reply cancels; stable across minutes — **user approval**.
 
@@ -397,6 +414,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
 - Carried from M3 (inert without a wake→record→TTS consumer): the AFE
   utterance/listening state (gated on voice state) + the coherent hardware
   mic-mute (button + audio path).
+- Carried from M4: audible ducking verification (duck music while TTS plays —
+  the stock `mixer_speaker.apply_ducking` action on `mix_input_announce`) and
+  the music AEC residual (M5's carry-over item).
 - The ring shows the error state while HA is unreachable.
 - Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
   ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
@@ -410,6 +430,10 @@ dual-writer on the control surfaces) — and the findings are recorded in
   at this time — the CLI install is the only update path.
 - The install layout includes a writable state directory for the daemon's
   prefs (`ESPHOME_PREFDIR` — the unit's rootfs is read-only; M0 §2).
+- Runtime artifacts and ports carried from M4: install the static ffmpeg
+  binary (built per §3 / `manifest.yaml`) on the device, and persist the
+  firewall allowlist for the sendspin WS port **8928** alongside 6053 (M4
+  added it to the in-memory iptables only).
 - Completes the §4 boot story: the daemon launches at boot (outcome 2, with a
   restart mechanism), survives reboots (outcome 7), and the path to stock
   works (outcome 8) — packaged as the installable artifact and verified on a
@@ -467,7 +491,9 @@ dual-writer on the control surfaces) — and the findings are recorded in
   bindings on this unit; **the agent confirms every binding against the unit
   before adopting it** (§3).
 - The mww stop model exists in the model collection (§6, M5).
-- Sendspin/Music Assistant behave as expected on this audio path (§6, M4).
+- ~~Sendspin/Music Assistant behave as expected on this audio path~~ —
+  confirmed at M4 (server timeline well-behaved, docs/M4.md §15a); the
+  remaining M4 items are the user-side acceptance tests (§6, M4).
 - The Wi-Fi credentials delivery mechanism (§6, M1).
 - Hardware facts from the unit: input devices, latch files, LED driver,
   button, speaker path, and the daemon's required uid/gid/SELinux context —
@@ -484,7 +510,7 @@ dual-writer on the control surfaces) — and the findings are recorded in
 | M2 | controls enumerated + exposed as plain entities; findings recorded |
 | M2.5 | one command: OEM services stopped and stay down; daemon in control |
 | M3 | loopback; daemon single user-space consumer of AFE output; playback cancelled from capture (echo cancellation) |
-| M4 | Sendspin music end-to-end from Music Assistant; ducking works |
+| M4 | Sendspin music end-to-end from Music Assistant; HA play/pause/volume/stop (ducking verified in M7) |
 | M5 | wake fires; stop cancels; TTS playing → no false wake |
 | M6 | OEM words fire; engine/word selects live |
 | M7 | voice turn end-to-end; all entities work |
