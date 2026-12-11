@@ -1,8 +1,9 @@
 # ESPHome config for the Echo Dot Gen 2 (biscuit) voice satellite.
 #
-# M0: minimal node. Cross-compiles the ESPHome `host` target to the unit's
-# Android ABI (armeabi-v7a, bionic, API 25) and produces a 32-bit ARM ELF.
-# Grows per milestone (PLAN.md §6).
+# M1: minimal node — ESPHome API (key from the local, gitignored
+# secrets.yaml via !secret) + one dev switch, cross-compiled for the
+# unit's Android ABI (armeabi-v7a, bionic, API 25). Wi-Fi is owned by the
+# OS, not ESPHome (PLAN.md §6, M1). Grows per milestone (PLAN.md §6).
 esphome:
   name: dot
   # Link static libc++ to avoid having to deliver additional dependencies
@@ -19,6 +20,33 @@ host:
   # Dummy MAC identifying this node to Home Assistant. The host platform has
   # no NIC; Wi-Fi is owned by the OS, not ESPHome (PLAN.md §6, M1).
   mac_address: "98:35:69:ab:f6:79"
+
+# M1 dev switch: in-memory state, exists only to verify the API path live.
+# Replaced by real device controls at M2.
+globals:
+  - id: m1_switch_state
+    type: bool
+    initial_value: 'false'
+
+switch:
+  - platform: template
+    name: "M1 Dev Switch"
+    icon: "mdi:toggle-switch"
+    lambda: 'return m1_switch_state->value();'
+    turn_on_action:
+      - lambda: 'm1_switch_state->value() = true;'
+      - logger.log:
+          level: INFO
+          format: "M1 dev switch: ON"
+    turn_off_action:
+      - lambda: 'm1_switch_state->value() = false;'
+      - logger.log:
+          level: INFO
+          format: "M1 dev switch: OFF"
+
+api:
+  encryption:
+    key: !secret api_key
 
 logger:
   level: DEBUG

@@ -52,11 +52,23 @@ state, never committed (see `.gitignore` and PLAN.md §5).
 ## Running the node on the unit (development)
 
 Requires the rooted unit attached over USB with adb working (device facts:
-PLAN.md §2). Build first, then:
+PLAN.md §2). Build, then provision Wi-Fi (user-supplied credentials — hidden
+SSIDs work), then run the daemon:
 
 ```sh
+biscuit/provision.sh <ssid> <psk> [--hidden]
 adb push build/dot/dot /data/local/tmp/dot
+```
+
+Run the daemon in the foreground (logs on this terminal), or detached (logs
+on the device):
+
+```sh
 adb shell "ESPHOME_PREFDIR=/data/local/dot /data/local/tmp/dot"
+```
+
+```sh
+adb shell "ESPHOME_PREFDIR=/data/local/dot nohup /data/local/tmp/dot >/data/local/dot/dot.log 2>&1 &"
 ```
 
 `ESPHOME_PREFDIR` must point at a writable directory — the unit's rootfs is
@@ -64,9 +76,11 @@ read-only and ESPHome's default (`~/.esphome/prefs`) fails without it.
 Expect one benign linker warning line (`DT_FLAGS_1`) at start — the unit
 *requires* PIE (non-PIE builds are rejected at load) and its 2016 linker
 does not know the flag. Logs go to stdout (the ESPHome `logger` component);
-that same output becomes the steady-state log over the API/HA once M1 adds
-`api`. Run until Ctrl-C / kill; nothing is installed on the unit during
-development (install/boot story is M8).
+viewable in HA over the API, or in the redirected file when detached. The
+provisioning is dev-form: a reboot restores the OEM Wi-Fi state and the
+in-memory firewall rules — re-run provisioning and launch (mechanism and
+reboot behavior: `docs/M1.md`). Nothing is installed on the unit during development
+(install/boot story is M8).
 
 ## Repository layout
 
@@ -77,7 +91,7 @@ tools-requirements.txt          venv tool pins (esphome + formatters)
 scripts/                        bootstrap.py / env.sh / artifacts.py / build / format
 external_components/            device-specific components (incl. overrides
                                 of ESPHome internals — map in docs/M0.md §6)
-biscuit/                        device layer (install/config; lands M8)
+biscuit/                        device layer (dev provisioning from M1; install/config at M8)
 deps/                           third-party source as pinned git submodules
 docs/                           one file per milestone (M0.md … M9.md)
 build/  models/  references/    local state / artifacts — gitignored
@@ -86,5 +100,6 @@ secrets.yaml                    ESPHome secrets (api key, M1) — gitignored
 
 ## Status
 
-M0 (project structure, build system & tooling) is complete and pending gate
-approval — see `docs/M0.md` §8.
+M0 (project structure, build system & tooling) complete — `docs/M0.md`.
+M1 (Wi-Fi on the device + the minimal node running) complete, gate passed —
+`docs/M1.md`.
