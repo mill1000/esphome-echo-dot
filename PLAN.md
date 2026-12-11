@@ -1,6 +1,6 @@
 # PLAN — Echo Dot Gen 2 (`biscuit`) as an ESPHome Home Assistant Voice satellite
 
-**DO NOT MODIFY THIS PLANE WITHOUT PRIOR CONSENT**
+**DO NOT MODIFY THIS PLANE WITHOUT PRIOR CONSENT. NEVER COMMIT CHANGES TO THIS PLAN.**
 
 ---
 
@@ -188,7 +188,7 @@ verified on a fresh root.
   deps/                           # git submodules, pinned by tag or commit (§3)
   build/                          # local artifacts (NDK, libs, models, binaries) — never committed
   models/                         # wake word .tflite files — never committed (integrity-pinned, §6 M5)
-  biscuit/                        # device layer (install/config)
+  biscuit/                        # device layer (dev provisioning from M1; install/config at M8)
   scripts/                        # bootstrap / build / device tooling (§6)
   docs/                           # one file per milestone (M0.md … M9.md): status + findings
   references/                     # gitignored references, toolchains, device libs for analysis, etc
@@ -252,9 +252,9 @@ network).** This groundwork is for the real post-root setup (§4).
 **Credentials:** Wi-Fi credentials are user-supplied at setup time. Never
 committed, never baked into the build, never in the ESPHome config — stored on
 the device (wpa_supplicant or another present network manager). The ESPHome
-API key uses the standard `secrets.yaml` setup: `dot.yaml` references
-`${ secrets.api_key }`, and `secrets.yaml` is a local file — gitignored, never
-committed.
+API key uses the standard `secrets.yaml` setup: `dot.yaml` references it via
+the `!secret api_key` tag, and `secrets.yaml` is a local file — gitignored,
+never committed.
 
 **Acceptance (the gate):** the user adds the node (ESPHome integration,
 add-by-IP on the Dot's LAN IP, port 6053, with the API key) and the switch
@@ -356,7 +356,9 @@ action button registers a press — and every finding is recorded in `docs/`.
 - Completes the §4 boot story: the daemon launches at boot (outcome 2, with a
   restart mechanism), survives reboots (outcome 7), and the path to stock
   works (outcome 8) — packaged as the installable artifact and verified on a
-  fresh root.
+  fresh root. Wi-Fi and the firewall port ride on the OEM's own boot
+  mechanisms found at M1 (init services + the `debug_firewall.sh` hook —
+  docs/M1.md §1–2).
 - Acceptance: from a fresh root, the CLI installs the satellite and configures
   Wi-Fi; a fresh boot brings the full satellite up with zero manual steps;
   separately, the user adds the device in HA by IP and the full entity set
