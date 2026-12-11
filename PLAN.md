@@ -208,17 +208,13 @@ every gate is the user's, who decides and allows continuation.
 
 ### M0 — — project structure, build system & tooling
 
-**Goal:** the repository builds the minimal node for this device from a fresh
-container.
+**Goal:** the repository builds the minimal node for this device from a fresh workspace.
 
 **Exploration — the agent finds this out (not in the plan):**
 - How to build an ESPHome `host` target for this Android ABI: the toolchain,
   how the host platform consumes it, whether static libs are prebuilt, how the
   unit's bionic/libc++ requirements are satisfied, how to handle anything this
   SDK level lacks. Record the mechanism and the compiler evidence.
-- What the container is: a pinned base image + the packages it needs, recorded
-  in the repo (the agent's choice, recorded at M0). The bootstrap must be
-  idempotent.
 - How code formatting is enforced. All Python and C code must be formatted
   per ESPHome's rules (the agent records the formatter and how it is enforced).
 - How the build invokes the compiler and the device-side pieces, and the exact
@@ -233,8 +229,7 @@ container.
   output preferred — viewable over the API / in HA). Development and debug
   always assume USB (adb) is available.
 
-**Acceptance (the gate):** from a fresh container created from the pinned image,
-the build completes and produces a 32-bit ARM ELF binary; the build is
+**Acceptance (the gate):** from a fresh workspace created the build completes and produces a 32-bit ARM ELF binary; the build is
 idempotent; the device layout and the recorded findings are in `docs/`;
 **user approval required before M1**.
 
@@ -423,7 +418,7 @@ action button registers a press — and every finding is recorded in `docs/`.
 
 | Milestone | Gate |
 |---|---|
-| M0 | fresh container builds the minimal node; findings recorded |
+| M0 | fresh workspace builds the minimal node; findings recorded |
 | M1 | user adds the node; switch toggles live |
 | M2 | controls enumerate + basic-function; LED error state works |
 | M3 | loopback + no false wake; daemon single user-space consumer of AFE output |
