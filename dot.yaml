@@ -1,9 +1,10 @@
 # ESPHome config for the Echo Dot Gen 2 (biscuit) voice satellite.
 #
-# M1: minimal node — ESPHome API (key from the local, gitignored
-# secrets.yaml via !secret) + one dev switch, cross-compiled for the
-# unit's Android ABI (armeabi-v7a, bionic, API 25). Wi-Fi is owned by the
-# OS, not ESPHome (PLAN.md §6, M1). Grows per milestone (PLAN.md §6).
+# M2: device controls & hardware enumeration — LED ring (IS31FL3236 via the
+# MTK kernel sysfs frame node), mic-mute latch switch, action-button event,
+# OEM volume (LIPC audiod MainVolume), 3.5mm jack detection. Cross-compiled
+# for the unit's Android ABI (armeabi-v7a, bionic, API 25). Wi-Fi is owned
+# by the OS, not ESPHome (PLAN.md §6, M1). Grows per milestone (PLAN.md §6).
 esphome:
   name: dot
   # Link static libc++ to avoid having to deliver additional dependencies
@@ -21,30 +22,62 @@ host:
   # no NIC; Wi-Fi is owned by the OS, not ESPHome (PLAN.md §6, M1).
   mac_address: "98:35:69:ab:f6:79"
 
-# M1 dev switch: in-memory state, exists only to verify the API path live.
-# Replaced by real device controls at M2.
-globals:
-  - id: m1_switch_state
-    type: bool
-    initial_value: 'false'
+# M2 device layer: owns the LED ring, mic-mute, action button, OEM volume,
+# and 3.5mm jack detection. See external_components/biscuit/ and docs/M2.md.
+# Pure device layer: entities expose hardware; the assistant layer
+# (ESPHome automations, M3+) decides what they mean (docs/M2.md).
+biscuit:
+  id: biscuit_device
+
+light:
+  - platform: biscuit
+    biscuit_id: biscuit_device
+    ring_light:
+      name: LED Ring
+      # No fades: writes are applied immediately by the device layer.
+      default_transition_length: 0s
+      # The user's ring color survives daemon restarts; initial_state
+      # applies on first boot (no saved state yet).
+      restore_mode: RESTORE_DEFAULT_ON
+      initial_state:
+        state: true
+        color: 0x0000ff
 
 switch:
-  - platform: template
-    name: "M1 Dev Switch"
-    icon: "mdi:toggle-switch"
-    lambda: 'return m1_switch_state->value();'
-    turn_on_action:
-      - lambda: 'm1_switch_state->value() = true;'
-      - logger.log:
-          level: INFO
-          format: "M1 dev switch: ON"
-    turn_off_action:
-      - lambda: 'm1_switch_state->value() = false;'
-      - logger.log:
-          level: INFO
-          format: "M1 dev switch: OFF"
+  - platform: biscuit
+    biscuit_id: biscuit_device
+    mute:
+      name: Mute
+      # State is the hardware latch (OEM privacy driver); HA restore must
+      # not drive it, or a boot would stomp the latch's real state.
+      restore_state: none
+    led_brightness:
+      name: Privacy LED Bright
+      # State is the driver's brightness file (re-synced from the device);
+      # HA restore must not drive it.
+      restore_state: none
+
+binary_sensor:
+  - platform: biscuit
+    biscuit_id: biscuit_device
+    action:
+      name: Action Key
+    volume_up:
+      name: Volume Up Key
+    volume_down:
+      name: Volume Down Key
+    aux:
+      name: Aux Plug
+
+number:
+  - platform: biscuit
+    biscuit_id: biscuit_device
+    volume:
+      name: Volume
+      # Folds into the Sendspin media player's volume at M4.
 
 api:
+  id: api_server
   encryption:
     key: !secret api_key
 
