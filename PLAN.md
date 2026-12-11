@@ -600,8 +600,11 @@ internals.
 output) so animation tweaks can be visualized without the device.
 
 **Volume indication**: a volume up/down press briefly shows the current
-volume on the ring (N of 12 segments lit — full ring at MAX, one segment at
-MIN), then returns to whatever the ring was showing.
+volume on the ring as a bar of N of 12 segments, then returns to whatever
+the ring was showing. Pressing beyond an edge flashes instead of stepping
+(whole ring at MAX; two segments at the MIN edge — the bar's origin sits one
+segment left of top); volume 0 draws nothing at rest; holding a key repeats
+the step.
 
 **Mute indication**: the ring shows the mic-mute state at a glance — e.g.
 4 segments around the ring held constant red (exact design is the
@@ -618,17 +621,30 @@ agent's to propose and the user's to approve).
 - **Sensitivity masking**: the wake-word sensitivity `select` is a no-op on
   the pryon model (docs/M6.md §5) — mask/hide it when pryon is the active
   engine instead of offering a control that does nothing.
-- **Announcement gain**: a `number` entity to set the announcement level
-  relative to music — announcements currently play too quiet against music.
-  (The `speaker_source` player already carries an announcement-volume
-  facility, `announcement_volume_`; expose it.)
-
 - Acceptance: each voice state is recognizably animated and distinct; a
   user-set color/brightness carries through the animations; volume presses
   flash the level and revert; mute is visible from across the room; the
-  engine/word selects are non-redundant and per-engine-honest; the
-  announcement level is user-settable and sits above music — **user
+  engine/word selects are non-redundant and per-engine-honest — **user
   approval**.
+
+**M7.5 as-built — acceptance met (user-tested).** The exploration answered
+yes: animations are YAML-driven through a generic `keyframe` light-effect
+component (biscuit subcomponent) — per-segment brightness (`mask:`) or RGB
+(`colors:`) frame tables with `loop`/`reverse`/`mirror`/`interpolate`
+modifiers, compiled to PROGMEM; every tunable stays in the config and the
+daemon remains a pure device layer (the ring light is now addressable;
+frame writes only, no animation logic). A three-light partition (ring_hw →
+led_ring → va_leds) scales the animations from the user's colour/brightness
+and lets them play while the ring is off. States: listening = Spin,
+thinking = Breathe Fast, responding = Spin Reverse (mirrored), error =
+Breathe (red); boot = Rainbow with a 60 s watchdog into the error ring.
+Mute = 4 red segments tracking the confirmed hardware latch (uniform
+behaviour, per user). Dropped by user decision: the announcement-gain
+requirement and the bonus terminal simulator (unneeded). "Selectable on the
+`light` entity" landed as state-driven effects on the internal overlay light
+(the VPE model); a HA-visible effect list is not critical. Sensitivity
+masking uses a static pseudo-option ("n/a (pryon)") — ESPHome has no
+runtime entity hiding.
 
 ### M8 — Provisioning (CLI)
 
