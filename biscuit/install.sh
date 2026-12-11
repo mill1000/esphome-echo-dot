@@ -87,9 +87,9 @@ push() {
 # Push binaries and service script to device
 push "$DOT" /system/bin/dot/dot 755
 push "$FFMPEG" /system/bin/dot/ffmpeg 755
-push dot-start.sh /system/bin/dot/dot-start.sh 755
-push led-stop.sh /system/bin/dot/led-stop.sh 755
-push dot.rc /system/etc/init/dot.rc 644
+push biscuit/dot-start.sh /system/bin/dot/dot-start.sh 755
+push biscuit/led-stop.sh /system/bin/dot/led-stop.sh 755
+push biscuit/dot.rc /system/etc/init/dot.rc 644
 
 # Attempt to remount root as ro, but allow it to fail
 dev "mount -o ro,remount /" || echo "Warning: / is still rw — any reboot restores ro" >&2
