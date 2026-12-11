@@ -1,0 +1,455 @@
+# PLAN — Echo Dot Gen 2 (`biscuit`) as an ESPHome Home Assistant Voice satellite
+
+**DO NOT MODIFY THIS PLANE WITHOUT PRIOR CONSENT**
+
+---
+
+## 0. Goal
+
+An ESPHome voice satellite on the Amazon Echo Dot Gen 2 (`biscuit`)
+that behaves like the **Home Assistant Voice Preview Edition (VPE)**: on-device
+wake word, ESPHome API, Sendspin media player, **one ESPHome device** in HA.
+
+**Keep the OEM audio pipeline as intact as possible.** Amazon's mixer and AFE
+(echo cancellation, beamforming, VAD, gain) do all capture processing — the
+whole reason the unit hears across the room and over music. We never replace,
+modify, or bypass them.  The satellite gets the OEM pipeline's
+room-quality audio processing for the free.
+
+Rooting the device is out of scope and already accomplished.
+There will be post-root device setup — disabling the Amazon services,
+provisioning Wi-Fi, launching the daemon process — is in scope (§4).
+
+---
+
+## 1. Confirmed feature set
+
+- **Two wake engines, runtime-selectable via an HA `select` entity** (no reboot):
+  - `microWakeWord` — on-device inference like the VPE via Tflite. This engine
+    is **feature-equivalent to the VPE**: wake word **and** stop wake word.
+  - OEM wake engine — Amazon's Pryon engine ("Alexa"/"Echo"/"Computer"). We get
+    whatever the OEM engine gives us — as-is, no guaranteed stop-wake-word parity.
+  - The wake word `select` is **engine-scoped**: its options depend on the
+    active engine (the agent decides how to express scoped options in ESPHome).
+  - The stop wake word is tied to the active engine: mww engine → mww `stop`
+    model; Pryon engine → the OEM stop keyword (whatever it gives us). Only the
+    active engine runs; the stop check is gated on playback so it only cancels
+    a reply.
+- **Entities**: `light` (the LED ring), `mute` switch, `event` for the
+  action-button press, media player, and the voice-assistant-related entities
+  (assistant, wake engine/word `select`s).
+- **Sendspin / Music Assistant** — in scope (the media player entity uses
+  Sendspin).
+- **Hardware mic-mute + OEM mute sync** — in scope: the hardware latch and the
+  audio path mute stay coherent.
+- **Proper provisioning** — a command-line path that installs the satellite and
+  configures Wi-Fi. That is all provisioning consists of; **adding the device to
+  HA (add-by-IP) is always a separate, user-driven task**, never part of the CLI.
+  No BLE/improv in this plan.
+- **No kill switch** — the device always boots into the satellite. The path
+  back to stock is reflashing the OEM firmware — nothing else.
+- **mDNS** — a late-term feature: the satellite becomes discoverable by name
+  on the LAN (alongside add-by-IP). Not required for M0–M8; it is its own late
+  milestone (§6, M9).
+
+Everything else — Drop In, SIP, AirPlay, sub-devices, OTA/updates, web
+settings, motion, sound detection — is **out of scope and undesired**. There is
+no in-place update or OTA at this time; the CLI install is the only update
+path.
+
+---
+
+## 2. Known device information via ADB
+
+| Fact | Value |
+|---|---|
+| Device | `biscuit` (AEOBC / RS03QR) — Echo Dot Gen 2 |
+| SoC | MediaTek MT8163, quad Cortex-A53 |
+| CPU ABI | `armeabi-v7a` |
+| OS | Fire OS 6575.1 (NS65751/8888N), `ro.build.version.sdk=25`, `ro.build.version.release=7.1.2`, security patch 2026-03-01 |
+| Root | `adb root` works; permissive `u:r:su:s0`; TWRP-unlocked (magiskpolicy32 + sepolicy rules + init flags) |
+| Kernel | 3.18.19-gaa94dd5a548-dirty |
+| Current state | **Stock**: Amazon's Alexa services running, no Wi-Fi lease (wlan0 up but unconnected; OEM netmgrd/wifisvc up; wpa_supplicant running with no lease) |
+
+Confirm all above information. Additional exploration of the device will be
+necessary to determine button inputs, LED ring control, mute control, volume
+control, etc. — findings are recorded in `docs/` (one file per milestone).
+
+**Working context:** the device is attached over USB (adb) throughout
+development and debug — USB in hand is always assumed. The user operates the
+Home Assistant instance the node connects to, and performs the node addition
+and gate approvals.
+
+---
+
+## 3. Dependencies & references
+
+**Third-party dependencies are added as git submodules, pinned by tag or commit.**
+No vendored copies, no in-repo downloads of source. The exception is binary
+artifacts (the NDK, the wake models, the OEM libraries): they are downloaded
+at build time, never committed, never delivered — the hashes and source
+revision live in a manifest the build verifies at the milestone that consumes
+them (§6, M5).
+
+**Rules of use for references:** they answer questions about the unit and the
+product — what the OEM front end does, what the VPE looks like in HA — not
+how to build it. The agent derives its own implementation and records its
+findings.
+
+- ESPHome host target — https://esphome.io/components/host/ (the build framework;
+  installed in a venv at M0, pinned to the latest available version at that
+  time, recorded in the repo — **not** a submodule)
+- microWakeWord / esp-micro-speech-features — https://github.com/esphome-libs/esp-micro-speech-features
+- microWakeWord models — https://github.com/esphome/micro-wake-word-models (binary artifacts, integrity-pinned; see §6, M5)
+- tflite-micro — https://github.com/tensorflow/tflite-micro
+- Reference project — https://github.com/Gamer92000/echo-dot-assist (hardware evidence: it documents how this unit's mixer/AFE/mute/button/ring behave — read it to understand, not to copy)
+- HA Voice PE reference — https://github.com/esphome/home-assistant-voice-pe (target behavior — user has the actual PE device)
+- Rooting reference — https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/ (root is done; reference-only)
+- ESPHome external components — https://esphome.io/components/external_components/
+
+---
+
+## 4. Post-root device setup — outcomes, not steps
+
+The unit is rooted (done, out of scope) but still runs stock Fire OS as an
+Alexa device: Amazon's user-space voice services own the mic, Amazon's Wi-Fi
+stack owns the radio, and nothing launches the satellite. This section defines
+the **end state** on the unit — concrete, verifiable outcomes — not the steps.
+How to get there (which init mechanism, which install packaging, which Amazon
+processes to stop, which Wi-Fi stack owns the radio) is the agent's to derive
+(§8) — do not copy a recipe from a reference project; derive this unit's own
+solution.
+
+**Known options for getting the satellite onto the unit**
+
+- **Remount `/system`** — write the satellite in place at install time (daemon,
+  hook, and config onto a live-mounted `/system`); no recovery image needed.
+- **TWRP-installable (boot-root style)** — package the satellite as a
+  TWRP-flashable artifact (like the rooting patch) that installs it from the
+  recovery image; cleaner, reproducible, survives reboots as a proper install.
+
+Either way, outcomes 1–8 are identical, and both leave the path to stock as the
+OEM firmware reflash.
+
+1. **Amazon voice client disabled** — the user-space Amazon/Alexa voice
+   services (the processes that consume capture and own wake/utterance state)
+   are stopped and prevented from auto-restarting at boot. The low-level audio
+   front end (AFE: echo cancellation, beamforming, VAD, gain) and the mixer
+   keep running exactly as before — never stopped, no firmware or DSP changes,
+   no config changes. Verified: no Amazon voice processes in `ps`, and the AFE
+   still produces processed capture (exercised in M3).
+2. **Daemon launched at boot** — the satellite daemon starts automatically on
+   every boot with zero manual adb steps, and is restarted if it exits (a
+   restart mechanism of the agent's choosing). It runs as the user, group, and
+   SELinux context the audio stack requires (the agent discovers this, §8).
+   The launch mechanism (init-level hook or equivalent) is the agent's choice;
+   verified across reboots in M8.
+3. **AFE state correct and healthy** — with the Amazon voice client gone, the
+   AFE must not sit in a stale utterance/listening state that would mute or
+   degrade capture: at idle it runs in a clean full-gain listening state. The
+   daemon actively drives the utterance/listening state from voice activity
+   (M3).
+4. **Wi-Fi provisioned** — the device holds a LAN lease and stays connected
+   across reboots. Wi-Fi credentials are user-supplied at setup time — never
+   in the repo, never in the build, never in the ESPHome config; they live on
+   the device (wpa_supplicant or another present network manager — agent's
+   exploration). The OEM Wi-Fi management stack is not left fighting the
+   radio; which side — OEM or satellite — owns the supplicant is the agent's
+   exploration.
+5. **Daemon reachable in HA** — the daemon exposes the ESPHome API on the LAN
+   (port 6053), protected by an API key (M1); the user adds the device by IP.
+6. **Verified** — at the gate: daemon up (correct uid), API port listening,
+   HA sees the device with working entities; **user approval**.
+7. **Persists across reboot** — a power cycle / reboot brings the full
+   satellite up with zero manual steps (verified at the M8 gate).
+8. **Path to stock** — a full reflash of the OEM firmware returns the device
+   to stock. This is the whole revert story: no separate uninstall mechanism,
+   no file-level restoration. The satellite is installed as a separate
+   artifact (remounted-`/system` writes or a TWRP-installable package), so a
+   stock reflash is a complete revert.
+
+**Milestone ownership.** M1 exercises outcomes 4–6 only, in minimal form
+(Wi-Fi + minimal node; it does **not** touch the Amazon voice services, the
+AFE, or the mic). M3 owns outcomes 1–3 (the audio pipeline needs the daemon to
+be the single user-space consumer of capture and to drive AFE state). M8
+completes the boot story: outcome 2 (boot launch with restart), 7 (reboot
+persistence), and 8 (revert path), packaged as the installable artifact and
+verified on a fresh root.
+
+---
+
+## 5. Project structure (fresh — created by the agent)
+
+```
+./
+  dot.yaml                        # the ESPhome config (grows over milestones)
+  secrets.yaml                    # ESPHome secrets (api key) — local, gitignored, never committed
+  external_components/            # device-specific components (host overrides + OEM glue)
+  deps/                           # git submodules, pinned by tag or commit (§3)
+  build/                          # local artifacts (NDK, libs, models, binaries) — never committed
+  models/                         # wake word .tflite files — never committed (integrity-pinned, §6 M5)
+  biscuit/                        # device layer (install/config)
+  scripts/                        # bootstrap / build / device tooling (§6)
+  docs/                           # one file per milestone (M0.md … M9.md): status + findings
+  references/                     # gitignored references, toolchains, device libs for analysis, etc
+```
+
+`deps/`, `build/`, `models/`, and `secrets.yaml` are local — never committed.
+Everything else is source. Third-party source lives in `deps/` as submodules; ESPHome is
+not one of them (installed in a venv, pinned to the latest version at M0 — §3).
+
+---
+
+## 6. Milestones
+
+Each milestone is gated: **the user approves before the agent proceeds to the
+next milestone.** Acceptance criteria are guidance — the final judgment at
+every gate is the user's, who decides and allows continuation.
+
+### M0 — — project structure, build system & tooling
+
+**Goal:** the repository builds the minimal node for this device from a fresh
+container.
+
+**Exploration — the agent finds this out (not in the plan):**
+- How to build an ESPHome `host` target for this Android ABI: the toolchain,
+  how the host platform consumes it, whether static libs are prebuilt, how the
+  unit's bionic/libc++ requirements are satisfied, how to handle anything this
+  SDK level lacks. Record the mechanism and the compiler evidence.
+- What the container is: a pinned base image + the packages it needs, recorded
+  in the repo (the agent's choice, recorded at M0). The bootstrap must be
+  idempotent.
+- How code formatting is enforced. All Python and C code must be formatted
+  per ESPHome's rules (the agent records the formatter and how it is enforced).
+- How the build invokes the compiler and the device-side pieces, and the exact
+  device-side layout (where the binary and the runtime libraries go) — recorded
+  in `docs/`.
+- Known from prior work: the voice-assistant path on this host build should be
+  possible, but a number of ESPHome internal components need to be overridden
+  via `external_components` (a supported mechanism for overriding internal
+  components). The agent identifies which components must be overridden on this
+  build and records them.
+- How the daemon's log is exposed for steady-state inspection (ESPHome log
+  output preferred — viewable over the API / in HA). Development and debug
+  always assume USB (adb) is available.
+
+**Acceptance (the gate):** from a fresh container created from the pinned image,
+the build completes and produces a 32-bit ARM ELF binary; the build is
+idempotent; the device layout and the recorded findings are in `docs/`;
+**user approval required before M1**.
+
+### M1 — Wi-Fi on the device + the minimal node running
+
+**Goal:** the minimal node is reachable from Home Assistant over the LAN; the
+user verifies it.
+
+**Wi-Fi is provisioned at the OS level by the satellite — ESPHome's `wifi:`
+component is not used (the host target assumes the device already has
+network).** This groundwork is for the real post-root setup (§4).
+
+**Exploration — the agent finds this out:**
+- How this device comes onto the LAN: the OEM Wi-Fi services must not fight the
+  radio; the agent finds the mechanism.
+- How the ESPHome API port becomes reachable from the LAN (the unit ships with
+  a restrictive firewall — the agent finds the fix).
+- How the minimal node is configured (api + one switch) and started.
+
+**Credentials:** Wi-Fi credentials are user-supplied at setup time. Never
+committed, never baked into the build, never in the ESPHome config — stored on
+the device (wpa_supplicant or another present network manager). The ESPHome
+API key uses the standard `secrets.yaml` setup: `dot.yaml` references
+`${ secrets.api_key }`, and `secrets.yaml` is a local file — gitignored, never
+committed.
+
+**Acceptance (the gate):** the user adds the node (ESPHome integration,
+add-by-IP on the Dot's LAN IP, port 6053, with the API key) and the switch
+toggles live. **That is the gate — do not proceed to M2 until the user
+approves.**
+
+### M2 — Device controls & hardware enumeration
+
+**Goal:** every device control is enumerated, recorded, and basic-functioning
+before the audio pipeline is built.
+
+**Exploration / build — the agent finds this out:**
+- Enumerate and record the hardware facts: the LED ring driver, the volume
+  control path, the mic-mute latch (button + audio path), the button
+  inputs (mute, vol up, vol down, action, 3.5mm input detect).
+- Wire the minimal controls: the LED ring reflects device state, including an
+  error indication (e.g. HA unreachable) — the agent proposes the
+  state→lighting map and the user approves it at the gate; the volume control
+  and the mic-mute button respond; the action button registers a press.
+
+**Acceptance (the gate):** the LED ring lights, follows state, and shows the
+error state; volume changes at the hardware level; the mute latch flips; the
+action button registers a press — and every finding is recorded in `docs/`.
+**User approval**.
+
+### M3 — Audio pipeline + OEM audio front end
+
+- External component: capture (16 kHz mono s16) + TTS playback via the OEM
+  mixer; AFE utterance/listening state gated on voice state; coherent hardware
+  mic-mute (button + audio path). Software ducking on the music write path
+  moves with the media player (M4).
+- The reference project (echo-dot-assist, §3) demonstrates the mixer/AFE
+  bindings on this unit; the agent confirms them against the unit before
+  adopting (§8).
+- Acceptance: loopback (record → play back); silence/non-wake speech quiet;
+  TTS playing no false wake; the daemon is the single user-space consumer of
+  AFE output (the disabled Amazon voice client consumes no capture) —
+  **user approval**.
+
+### M4 — Sendspin media player (host)
+
+- External component: the Sendspin media player, ported to the host target.
+  The stock `sendspin` component targets ESP32 I2S; the host variant writes
+  audio frames into the OEM mixer (the same write path as TTS) and exposes the
+  `media_player` entity. Music Assistant is the music source.
+- Software ducking on the music write path: music ducks while reply/TTS plays
+  (testable against the M3 TTS path).
+- Exploration: how `sendspin` is overridden/ported for host via
+  `external_components` (see the M0 note); how Music Assistant discovers and
+  configures the device — mDNS is out of scope, so expect manual configuration
+  by IP.
+- Acceptance: Music Assistant streams music to the speaker end-to-end via
+  Sendspin; ducking is audible during TTS; play/pause/volume/stop work from
+  the HA media player — **user approval**.
+
+### M5 — microWakeWord in the daemon
+
+- Host-ported mww (on-device TFLM inference + mww frontend). Verify the
+  on-device inference path on the unit until it fires decisively.
+- **Model pins:** the wake models this milestone pulls carry a recorded
+  source revision and an integrity hash (md5 or sha256) in a manifest the
+  build verifies — nothing is downloaded unchecked.
+- Add the mww `stop` model; gate it on playback (enabled when TTS starts,
+  disabled at reply end). The `stop` model must be confirmed to exist in the
+  model collection — verify, don't assume. **mww must be feature-equivalent to
+  the VPE** — wake word **and** stop wake word.
+- Acceptance: silence → quiet; non-wake speech → quiet; wake word → fires;
+  "stop" mid-reply cancels; stable across minutes — **user approval**.
+
+### M6 — OEM Pryon engine (HA-selectable)
+
+- External component: binding to the OEM wake library (process-wide — the agent
+  finds the ABI and loading mechanism); load the selected word; the OEM stop
+  keyword (whatever the OEM engine gives us); emit the same wake signal mww
+  uses. Mutually exclusive at runtime — the engine `select` entity is
+  introduced in this milestone; the wake word `select` is engine-scoped (§1).
+- Acceptance: with `wake_engine: pryon`, the OEM words fire on-device; the
+  engine/word `select`s work live in HA — **user approval**.
+
+### M7 — HA voice turn (the product)
+
+- `dot.yaml`: `amazon_audio` + mww (+ pryon) + `voice_assistant`
+  (`use_wake_word: true`) + `api`. Entities: `light` (ring), `mute` switch,
+  action-button `event`, media player (Sendspin, M4); the wake engine/word
+  selects carried from M6.
+- The ring shows the error state while HA is unreachable.
+- Acceptance: one ESPHome device row; wake → STT → intent → TTS → speaker;
+  ring/mute/button/media all work; stop cancels mid-reply — **user approval**.
+
+### M8 — Provisioning (CLI)
+
+- CLI tool: installs the satellite on the device (per §4's install options)
+  and configures Wi-Fi (user-supplied credentials). That is all provisioning
+  consists of — adding the device to HA (add-by-IP) is always a separate,
+  user-driven task, never part of the CLI. There is no in-place update or OTA
+  at this time — the CLI install is the only update path.
+- Completes the §4 boot story: the daemon launches at boot (outcome 2, with a
+  restart mechanism), survives reboots (outcome 7), and the path to stock
+  works (outcome 8) — packaged as the installable artifact and verified on a
+  fresh root.
+- Acceptance: from a fresh root, the CLI installs the satellite and configures
+  Wi-Fi; a fresh boot brings the full satellite up with zero manual steps;
+  separately, the user adds the device in HA by IP and the full entity set
+  works — **user approval**.
+
+### M9 — mDNS (late-term)
+
+- The satellite becomes discoverable by name on the LAN (mDNS), in addition to
+  add-by-IP. Feasibility on this host target is an open question — the agent
+  verifies it, or defines the mechanism that gets us there. Not required for
+  the product; does not gate M0–M8.
+- Acceptance: mDNS discovery works (or the feasible path is defined and
+  recorded) — **user approval**.
+
+---
+
+## 7. Rules
+
+### Commits
+
+- The agent commits only after the user has confirmed the milestone (the user
+  approves). No commit before approval — no WIP commits, no auto-commits.
+- One commit per milestone, carrying the milestone in the subject
+  (e.g. `M3: audio pipeline + loopback`).
+- The agent commits as the project's own identity:
+  `qwen3.8-pi <qwen3.8-pi@users.noreply.github.com>`.
+- No build artifacts, models, or credentials in commits (§5).
+
+### Formatting
+
+- All Python and C code is formatted per ESPHome's rules — the formatter and
+  its enforcement are recorded in the repo (§6, M0).
+
+---
+
+## 8. Assumptions to verify (do not inherit)
+
+- The device responds to adb root and this plan's facts on the unit the day it
+  is executed — re-verify before building.
+- The host build works for this Android ABI (the toolchain, static libs, PCH or
+  equivalent are **not** fully proven — §6, M0 is the exploration).
+- The voice-assistant path requires overriding a number of ESPHome internal
+  components via `external_components`; prior work showed this to be possible
+  — the agent confirms which components on this build (§6, M0).
+- On-device mww inference works on this host build, stably — §6, M5 is the
+  gate; nothing is inherited from any prior attempt.
+- The OEM wake library and the audio front end behave as the reference
+  documents — the reference demonstrates the mixer/AFE/mute/button/ring
+  bindings on this unit; **the agent confirms every binding against the unit
+  before adopting it** (§3).
+- The mww stop model exists in the model collection (§6, M5).
+- Sendspin/Music Assistant behave as expected on this audio path (§6, M4).
+- The Wi-Fi credentials delivery mechanism (§6, M1).
+- Hardware facts from the unit: input devices, latch files, LED driver,
+  button, speaker path, and the daemon's required uid/gid/SELinux context —
+  all exploration, recorded in `docs/`.
+
+---
+
+## 9. Validation matrix
+
+| Milestone | Gate |
+|---|---|
+| M0 | fresh container builds the minimal node; findings recorded |
+| M1 | user adds the node; switch toggles live |
+| M2 | controls enumerate + basic-function; LED error state works |
+| M3 | loopback + no false wake; daemon single user-space consumer of AFE output |
+| M4 | Sendspin music end-to-end from Music Assistant; ducking works |
+| M5 | wake fires; stop cancels |
+| M6 | OEM words fire; engine/word selects live |
+| M7 | voice turn end-to-end; all entities work |
+| M8 | CLI install + Wi-Fi config; fresh boot, zero manual steps; user adds by IP |
+| M9 | mDNS discovery works (or feasible path defined) |
+
+**Every row above is a user-approval gate before the next milestone proceeds.**
+
+---
+
+## 10. What this plan does not assume
+
+- Nothing from prior work is inherited as truth: the feasibility notes marked
+  "prior work" (§6, M0 and M3) are starting points to confirm on the unit, not
+  inherited conclusions. Every other technical claim is verified on the unit,
+  or marked as an assumption (§8).
+- No hardware map beyond §2 — the device is explored at each milestone, and
+  the findings are recorded in the project's `docs/` (one file per milestone).
+- No secrets, credentials, or binaries in the repo. Third-party source is
+  tracked in `deps/` as submodules (ESPHome itself is not a submodule — it is
+  installed in a venv, pinned to the latest version at M0); binaries (the NDK,
+  the wake models, the OEM libraries) are pulled at build time, never
+  committed, never delivered, and integrity-checked. The ESPHome API key uses
+  the standard `secrets.yaml` mechanism — referenced from `dot.yaml`, held in
+  a local, never-committed `secrets.yaml` (§6, M1).
