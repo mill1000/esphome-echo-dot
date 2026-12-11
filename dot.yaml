@@ -1,7 +1,15 @@
 # ESPHome config for the Echo Dot Gen 2 (biscuit) voice satellite.
 #
+substitutions:
+  device_name: echo-dot
+  device_friendly_name: Echo Dot
+  device_mac: "98:35:69:ab:f6:79"  # Dummy default MAC
+  mac_suffix: "true"
+
 esphome:
-  name: dot
+  name: ${device_name}
+  friendly_name: ${device_friendly_name}
+  name_add_mac_suffix: ${mac_suffix}
   # Link static libc++ to avoid having to deliver additional dependencies
   build_flags:
     - -static-libstdc++
@@ -53,9 +61,9 @@ logger:
   level: DEBUG
 
 host:
-  # Dummy MAC identifying this node to Home Assistant.
-  # The host platform has no network.
-  mac_address: "98:35:69:ab:f6:79"
+  # The host platform has no WiFi or network component to get a MAC from
+  # So it is set explicitly
+  mac_address: ${device_mac}
 
 # Android API-25 bionic compatibility
 bionic_compat:
@@ -229,8 +237,7 @@ light:
           name: Spin Reverse
           frames: *comet_frames
           mirror: true
-      # Slow breathe (3 s cycle) -- the error ring's rhythm (`interpolate`
-      # glides between the two keyframes, wrapping back to the first).
+      # Error slow breathe
       - keyframe:
           name: Breathe
           interpolate: true
@@ -239,7 +246,7 @@ light:
               mask: "141414141414141414141414"
             - time: 1500ms
               mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
-      # Fast breathe (1.5 s cycle) -- the thinking ring's rhythm.
+      # Thinking fast breathe
       - keyframe:
           name: Breathe Fast
           interpolate: true

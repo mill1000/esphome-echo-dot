@@ -1,8 +1,11 @@
 # esphome-echo-dot
 
 Turn a rooted Amazon Echo Dot Gen 2 (`biscuit`) into an ESPHome device and 
-a Home Assistant voice satellite by cross-compiling the ESPHome `host` 
+Home Assistant voice satellite by cross-compiling the ESPHome `host` 
 platform with the Android NDK.
+
+The ESPHome device configuration mimics a Home Assistant Voice Preview Edition (VPE). 
+It does not attempt feature parity to the OEM firmware.
 
 ### Features
 * Genuine ESPHome device running on the `host` platform. Customize your Echo Dot with all the familiar automation, scripts and more.
@@ -11,31 +14,32 @@ platform with the Android NDK.
 * Addressable RGB LED Ring. Use existing ESPHome animations or write your own in YAML.
 * Sendspin media player
 * Device controls exposed as native ESPHome entities. Buttons as `binary_sensor`, mute as a `switch`, volume on the `media_player`.
+* Discoverable on the LAN by name via mDNS.
 
 ## Install on your device
 
-Project assumes a freshly rooted Echo Dot running firmware `update-kindle-biscuit_puffin-NS65751_user_8888_0013759592580`.
+These steps assume a freshly rooted Echo Dot running firmware `update-kindle-biscuit_puffin-NS65751_user_8888_0013759592580`.
 
-Prerequisites:
+**Prerequisites:**
 * A freshly rooted Echo Dot Gen 2 (biscuit)
 * Linux
 * Python 3.12+
 * `unzip` and `openssl` packages
 
-0. Rooting
+### 0. Rooting
 
 Root your Echo Dot according to the XDA thread:
 * biscuit - https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/
 
 
-1. Set up the toolchain
+### 1. Set up the toolchain
 
-Run the bootstrap script to install ESPHome venv, Android NDK and other dependencies
+Run the bootstrap script to install ESPHome venv, Android NDK and build other dependencies
 ```sh
 ./scripts/bootstrap.py
 ```
 
-2. Setup environment
+### 2. Setup environment
 
 Setup the environment before building or running any tools. 
 This activates the venv and configures ESPHome to cross-compile with the NDK.
@@ -43,35 +47,38 @@ This activates the venv and configures ESPHome to cross-compile with the NDK.
 source scripts/env.sh
 ```
 
-3. Create `secrets.yaml` with your Home Assistant API key
+### 3. Create `secrets.yaml`
 
-Use your existing key or create a new one:
+Create a `secrets.yaml` with a Home Assistant API key. Use an existing key or create a new one with:
 ```sh
 printf 'api_key: "%s"\n' "$(openssl rand -base64 32)" > secrets.yaml
 ```
 
-4. Build the project
+### 4. Build the project
 
-Builds the ESPHome configuration `dot.yaml`
+Run the build script to build the ESPHome configuration `dot.yaml`.
 ```sh
-bash scripts/build.sh
+./scripts/build.sh
 ```
 
-5. Install on the device
+### 5. Install on the device
 
-Run the install script to push the ESPHome daemon, ffmpeg and service scripts to
-`/system/bin/dot/`, and configure the Wi-Fi.
+Run the install script to install and configure the Wi-Fi.
+The ESPHome binary, ffmpeg dependency and service scripts are installed to `/system/bin/dot/`. 
 
 ```sh
-./biscuit/install.sh <ssid> <psk> [--hidden] [--no-verify]
+./biscuit/install.sh <ssid> <psk> [--hidden] [--name NAME] [--no-verify]
 ```
+* `<ssid>` - Wi-Fi SSID to connect the device to.
+* `<psk>` - Wi-Fi password.
+* `--hidden` - Set if W-Fi SSID is hidden.
+* `--name NAME` - Customize the hostname and device name. Defaults to `echo-dot-<mac_suffix>`.
+* `--no-verify` - Skip verifying that ESPHome started after install.
 
-`--hidden` is for a hidden SSID
-`--no-verify` skips verifying that the ESPHome daemon started
+### 6. Add to Home Assistant
 
-6. Add it to Home Assistant
-
-Manually add the ESPHome device to Home Assistant.
+Manually add the ESPHome device to Home Assistant (by IP, or via mDNS
+discovery — the unit advertises itself as `<name>._esphomelib._tcp`).
 
 
 ## Updating
@@ -91,47 +98,52 @@ external_components/            device-specific components (incl. overrides
 biscuit/                        device layer 
 external_components/host_compat/deps/
                                 third-party source as pinned git submodules
-docs/                           one file per milestone (M0.md … M9.md)
+docs/                           one file per milestone (M0.md … M13.md)
 build/  models/  references/    local state / artifacts — gitignored
 ```
 
 ## Status
-
-M0 (project structure, build system & tooling) complete — `docs/M0.md`.
-M1 (Wi-Fi on the device + the minimal node running) complete, gate passed —
+- M0 (project structure, build system & tooling) complete — `docs/M0.md`.
+- M1 (Wi-Fi on the device + the minimal node running) complete, gate passed —
 `docs/M1.md`.
-M2 (device controls: ring, keys, latch, volume) implementation complete
+- M2 (device controls: ring, keys, latch, volume) implementation complete
 (pivoted design), gate passed — `docs/M2.md`.
-M2.5 (control handoff: OEM services off, daemon in control) complete —
+- M2.5 (control handoff: OEM services off, daemon in control) complete —
 true stock-boot acceptance passed; Wi-Fi provisioning and HA entity check
 done; gate passed — `docs/M2.5.md`.
-M3 (OEM audio pipeline: capture + playback, daemon as the sole AFE consumer)
+- M3 (OEM audio pipeline: capture + playback, daemon as the sole AFE consumer)
 complete — `docs/M3.md`.
-M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
+- M4 (Sendspin media player: sendspin + ffmpeg sources, 48 kHz stereo playback)
 complete, gate passed (user-side acceptance: MA end-to-end, HA
 play/pause/volume/stop) — `docs/M4.md`.
-M5 (microWakeWord: on-device wake word, VPE-equivalent) complete — wake
+- M5 (microWakeWord: on-device wake word, VPE-equivalent) complete — wake
 word detection verified on the unit; acceptance tests done; the M4-carried
 AEC residual was resolved at M7 (`docs/M7.md` §5); gate passed —
 `docs/M5.md`.
-M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
+- M6 (OEM Pryon wake engine: HA-selectable second engine) implemented — the OEM
 "Alexa" wake word fires on-device and the engine select verified live in HA;
 acceptance met — `docs/M6.md`.
-M6.5 (house-keeping: OEM ABI headers + FreeRTOS shim split) complete —
+- M6.5 (house-keeping: OEM ABI headers + FreeRTOS shim split) complete —
 `docs/M6.5.md`.
-M7 (HA voice turn: voice assistant, announcement pipeline, ducking, OEM
+- M7 (HA voice turn: voice assistant, announcement pipeline, ducking, OEM
 playback-buffer depth cap + flush) implemented — the full voice path runs
 on-device (wake → HA → TTS heard on the speaker) with ~300 ms playback
 latency; acceptance met on user testing (the mute-coherence test was skipped
 at user discretion) — `docs/M7.md`.
-M7.5 (polish: ring animations, volume & mute indication) implemented — the
+- M7.5 (polish: ring animations, volume & mute indication) implemented — the
 ring is addressable, the state animations are data-driven `keyframe` effects
 defined in YAML, and the volume / mute / boot indication plus the boot
 watchdog are in; verified on the unit; gate pending on user approval —
 `docs/M7.5.md`.
-M8 (provisioning CLI + the boot story) implemented — the install CLI is the
+- M8 (provisioning CLI + the boot story) implemented — the install CLI is the
 only update path; the on-device payload lives in one folder
 (`/system/bin/dot/`); a cold boot brings the full satellite up with zero
 manual steps (Wi-Fi, HA connection, ring), and the firewall is
 satellite-only (the OEM's inbound allowlist revoked); verified on the unit;
 gate pending on user approval — `docs/M8.md`.
+- M9 (mDNS discovery) implemented — the unit's own avahi-daemon is run with a
+static service-group file (`biscuit/esphome.service`), so the node is
+discoverable by name (`echo-dot-<mac>._esphomelib._tcp`, `echo-dot-<mac>.local`) in addition to
+add-by-IP; the device hostname (kernel + DHCP option 12) carries the same
+name from a single source (`/system/bin/dot/hostname`); verified on the
+unit (LAN-side browsing); gate pending on user approval — `docs/M9.md`.

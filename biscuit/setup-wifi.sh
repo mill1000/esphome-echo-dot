@@ -67,7 +67,7 @@ for _ in $(seq 1 90); do
   [ "$state" = "COMPLETED" ] && break
   sleep 1
 done
-[ "$state" = "COMPLETED" ] || { echo "wpa_supplicant did not reach COMPLETED (last state: ${state:-unknown})" >&2; exit 1; }
+[ "$state" = "COMPLETED" ] || { echo "Error. wpa_supplicant did not reach COMPLETED (last state: ${state:-unknown})" >&2; exit 1; }
 
 # Restart DHCP for wlan0
 echo "Restarting dhcpcd-wlan0 and waiting for a lease"
@@ -81,7 +81,7 @@ for _ in $(seq 1 45); do
   [ -n "$ip" ] && break
   sleep 1
 done
-[ -n "$ip" ] || { echo "no lease on wlan0 after 45s" >&2; exit 1; }
+[ -n "$ip" ] || { echo "Error. No lease on wlan0 after 45s" >&2; exit 1; }
 
 # Report IP
 echo "Wi-fi connected. wlan0 IP: $ip"

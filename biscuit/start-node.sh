@@ -1,14 +1,17 @@
 #!/system/bin/sh
-# Dev launcher: stops the OEM services and relaunches a dev daemon from /data/local/tmp
+# Dev launcher: stops the OEM services and relaunches a dev daemon
 
-readonly DAEMON=/data/local/tmp/dot
+readonly DEV_ROOT=/data/local/tmp
 readonly DAEMON_NAME=dot
-readonly PREFSDIR=/data/local/dot
-readonly LOG=$PREFSDIR/dot.log
+readonly DAEMON=$DEV_ROOT/$DAEMON_NAME
+readonly PREFSDIR=$DEV_ROOT/prefs
+readonly LOG=$DEV_ROOT/dot.log
+readonly AVAHI_SERVICE=$DEV_ROOT/esphome.service
+readonly AVAHI_CONF=/system/etc/avahi-daemon.conf
 
 # List of OEM services to stop. Puffin is stopped first as it can restart the ledcontroller
 readonly SERVICES="puffin puffinmrmd smarthomed acebuttond aceinputmanager \
-ace_eventmgr aceusagestatd usagestat_protod neo-coordinator ledcontroller"
+ace_eventmgr aceusagestatd usagestat_protod neo-coordinator ledcontroller avahi-daemon"
 
 # Parse options
 FOREGROUND=0
@@ -19,18 +22,11 @@ for arg in "$@"; do
 done
 
 # Check if device has booted
-[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Device not booted." >&2; exit 1; }
+[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Error. Device not booted." >&2; exit 1; }
 
 # Check if binary is present
-[ -x "$DAEMON" ] || { echo "Daemon binary not present at $DAEMON." >&2; exit 1; }
+[ -x "$DAEMON" ] || { echo "Error. Daemon binary not present at $DAEMON." >&2; exit 1; }
 
-# Open the dot's ports:
-#   6053: ESPHome API
-#   8928: Sendspin WS server
-for port in 6053 8928; do
-  rule="INPUT -i wlan0 -p tcp --dport $port -j ACCEPT"
-  iptables -C $rule 2>/dev/null || iptables -A $rule
-done
 
 # Stop the OEM services
 echo "Stopping OEM services: $SERVICES"
@@ -54,7 +50,61 @@ if [ "$ok" != 1 ]; then
   done
   exit 1
 fi
-echo "OEM services down."
+echo "OEM services stopped."
+
+# Set hostname
+if [ -f $DEV_ROOT/hostname ]; then
+  DEV_HOSTNAME=$(cat $DEV_ROOT/hostname | tr -d ' \t\r\n')
+  [ -n "$DEV_HOSTNAME" ] && [ "$DEV_HOSTNAME" != localhost ] &&
+    echo "$DEV_HOSTNAME" > /proc/sys/kernel/hostname
+fi
+
+# Print hostname, MAC and IP
+WLAN_MAC=$(cat /sys/class/net/wlan0/address 2>/dev/null | tr -d ' \t\r\n' | tr 'A-F' 'a-f' | tr -d ':')
+WLAN_IP=$(ip addr show wlan0 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d/ -f1)
+echo "Hostname: $(cat /proc/sys/kernel/hostname)"
+echo "MAC: ${WLAN_MAC:-unknown}"
+echo "IP: ${WLAN_IP:-unknown}"
+
+# Add an iptables rule if not already present (check-then-add, idempotent)
+add_firewall_rule() {
+  iptables -C $1 2>/dev/null || iptables -A $1
+}
+
+# Open the dot's ports:
+#   6053: ESPHome API
+#   8928: Sendspin WS server
+for port in 6053 8928; do
+  add_firewall_rule "INPUT -i wlan0 -p tcp --dport $port -j ACCEPT"
+done
+
+# Allow mDNS port 5353 & IGMP membership
+add_firewall_rule "INPUT -i wlan0 -p udp --dport 5353 -j ACCEPT"
+add_firewall_rule "INPUT -p 2 -j ACCEPT"
+
+# Configure mDNS if files are present
+if [ -f "$AVAHI_SERVICE" ] && [ -f "$AVAHI_CONF" ]; then
+  # Replace MAC address filler in service file with actual MAC
+  mkdir -p /data/misc/avahi/services
+  if [ -n "$WLAN_MAC" ]; then
+    sed "s/__MAC__/$WLAN_MAC/" "$AVAHI_SERVICE" > /data/misc/avahi/services/esphome.service
+  else
+    echo "Warning: failed to install the mDNS service file." >&2
+  fi
+
+  # Restart avahi
+  if [ -f /data/misc/avahi/services/esphome.service ]; then
+    /system/bin/avahi-daemon -D -f "$AVAHI_CONF" --no-drop-root --no-proc-title
+    sleep 1
+    if [ -z "$(pidof avahi-daemon 2>/dev/null)" ]; then
+      echo "Warning: avahi-daemon did not start. mDNS discovery inactive." >&2
+    fi
+  else
+    echo "Warning: no mDNS service file. mDNS inactive." >&2
+  fi
+else
+  echo "Warning: no mDNS service file: $AVAHI_SERVICE. mDNS discovery inactive." >&2
+fi
 
 # Stop the production boot service if installed
 setprop ctl.stop dot
