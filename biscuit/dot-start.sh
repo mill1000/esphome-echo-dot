@@ -21,10 +21,16 @@ halo-hub-broker halo-bssid-scan ahe shs LocalAutoSvc UdssCampSvc amakit_server c
 readonly NET_SERVICES="netmgrd wifisvc p2p_supplicant"
 
 # Check if device has booted
-[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Error. Device not booted." >&2; exit 1; }
+[ "$(getprop sys.boot_completed)" = "1" ] || {
+  echo "Error. Device not booted." >&2
+  exit 1
+}
 
 # Check if binary is present
-[ -x "$DAEMON" ] || { echo "Error. Daemon binary not present at $DAEMON." >&2; exit 1; }
+[ -x "$DAEMON" ] || {
+  echo "Error. Daemon binary not present at $DAEMON." >&2
+  exit 1
+}
 
 # init can only start services in the adbd domain
 if [ "$(cat /proc/self/attr/current)" != "u:r:su:s0" ]; then
@@ -33,7 +39,7 @@ fi
 
 # Stop OEM boot animation
 setprop ctl.stop boot2_anim_start
-echo 0 > /sys/bus/i2c/devices/0-003f/boot_animation 2>/dev/null || true
+echo 0 >/sys/bus/i2c/devices/0-003f/boot_animation 2>/dev/null || true
 
 # Stop the OEM services
 echo "Stopping OEM services: $SERVICES"
@@ -48,7 +54,10 @@ for _ in $(seq 1 15); do
   for s in $SERVICES; do
     [ "$(getprop init.svc.$s)" = "stopped" ] || all=0
   done
-  [ "$all" = 1 ] && { ok=1; break; }
+  [ "$all" = 1 ] && {
+    ok=1
+    break
+  }
   sleep 1
 done
 if [ "$ok" != 1 ]; then
@@ -62,7 +71,10 @@ echo "OEM services stopped."
 # Wait for wlan0 to come up
 radio=0
 for _ in $(seq 1 90); do
-  [ -d /sys/class/net/wlan0 ] && { radio=1; break; }
+  [ -d /sys/class/net/wlan0 ] && {
+    radio=1
+    break
+  }
   sleep 1
 done
 [ "$radio" = 1 ] || echo "Warning: No wlan0 interface available." >&2
@@ -82,7 +94,7 @@ done
 if [ -f $APP_ROOT/hostname ]; then
   DEV_HOSTNAME=$(cat $APP_ROOT/hostname | tr -d ' \t\r\n')
   [ -n "$DEV_HOSTNAME" ] && [ "$DEV_HOSTNAME" != localhost ] &&
-    echo "$DEV_HOSTNAME" > /proc/sys/kernel/hostname
+    echo "$DEV_HOSTNAME" >/proc/sys/kernel/hostname
 fi
 
 # Start wpa_supplicant and dhcpd
@@ -104,7 +116,8 @@ done
 
 # Add an iptables rule
 add_firewall_rule() {
-  chain=$1; shift
+  chain=$1
+  shift
   iptables -A "$chain" "$@" || echo "Warning: iptables -A $chain $* failed" >&2
 }
 
@@ -135,7 +148,7 @@ add_firewall_rule OUTPUT -o lo -j ACCEPT
 add_firewall_rule OUTPUT -o wlan0 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # Allow DHCP
-add_firewall_rule OUTPUT -o wlan0 -p udp --sport 68 --dport 67 -j ACCEPT  # DHCP
+add_firewall_rule OUTPUT -o wlan0 -p udp --sport 68 --dport 67 -j ACCEPT # DHCP
 
 # Allow DNS, NTP, mDNS
 for port in 53 123 5353; do
@@ -143,10 +156,10 @@ for port in 53 123 5353; do
 done
 
 # Allow TCP DNS
-add_firewall_rule OUTPUT -o wlan0 -p tcp --dport 53 -j ACCEPT             # DNS (TCP)
+add_firewall_rule OUTPUT -o wlan0 -p tcp --dport 53 -j ACCEPT # DNS (TCP)
 
 # Allow IGMP membership
-add_firewall_rule OUTPUT -p 2 -j ACCEPT                                   # IGMP
+add_firewall_rule OUTPUT -p 2 -j ACCEPT # IGMP
 
 # Allow connections to private networks (RFC1918)
 for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
@@ -158,7 +171,7 @@ if [ -f "$AVAHI_SERVICE" ] && [ -f "$AVAHI_CONF" ]; then
   # Replace MAC address filler in service file with actual MAC
   mkdir -p /data/misc/avahi/services
   if [ -n "$WLAN_MAC" ]; then
-    sed "s/__MAC__/$WLAN_MAC/" "$AVAHI_SERVICE" > /data/misc/avahi/services/esphome.service
+    sed "s/__MAC__/$WLAN_MAC/" "$AVAHI_SERVICE" >/data/misc/avahi/services/esphome.service
   else
     echo "Warning: failed to install the mDNS service file." >&2
   fi

@@ -13,7 +13,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Function to print usage
-usage() { echo "usage: install.sh <ssid> <psk> [--hidden] [--name NAME] [--no-verify]" >&2; exit 2; }
+usage() {
+  echo "usage: install.sh <ssid> <psk> [--hidden] [--name NAME] [--no-verify]" >&2
+  exit 2
+}
 
 # Parse arguments
 SSID=""
@@ -23,9 +26,19 @@ HIDDEN=0
 NOVERIFY=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --name) NAME="${2:-}"; [ -n "$NAME" ] || usage; shift 2 ;;
-    --hidden) HIDDEN=1; shift ;;
-    --no-verify) NOVERIFY=1; shift ;;
+    --name)
+      NAME="${2:-}"
+      [ -n "$NAME" ] || usage
+      shift 2
+      ;;
+    --hidden)
+      HIDDEN=1
+      shift
+      ;;
+    --no-verify)
+      NOVERIFY=1
+      shift
+      ;;
     *)
       if [ -z "$SSID" ]; then
         SSID="$1"
@@ -45,13 +58,16 @@ if [ -n "$NAME" ]; then
   case "$NAME" in
     *[!a-z0-9-]*)
       echo "Invalid --name '$NAME': lowercase letters, digits and hyphens only" >&2
-      exit 2 ;;
+      exit 2
+      ;;
     -*)
       echo "Invalid --name '$NAME': must not start with a hyphen" >&2
-      exit 2 ;;
+      exit 2
+      ;;
     *-*)
       echo "Invalid --name '$NAME': must not end with a hyphen" >&2
-      exit 2 ;;
+      exit 2
+      ;;
   esac
   if [ "${#NAME}" -gt 63 ]; then
     echo "Invalid --name '$NAME': longer than 63 characters" >&2
@@ -60,24 +76,36 @@ if [ -n "$NAME" ]; then
 fi
 
 # Check for required build artifacts
-[ -f "$FFMPEG" ] || { echo "Error. Missing build/ffmpeg-pkg/bin/ffmpeg. Run ./scripts/bootstrap.py" >&2; exit 1; }
+[ -f "$FFMPEG" ] || {
+  echo "Error. Missing build/ffmpeg-pkg/bin/ffmpeg. Run ./scripts/bootstrap.py" >&2
+  exit 1
+}
 
 # Function to run command on device
 dev() { adb shell "$@"; }
 
 # Check for device, and ADB root
-adb get-state >/dev/null 2>&1 || { echo "Error. No device attached over adb." >&2; exit 1; }
+adb get-state >/dev/null 2>&1 || {
+  echo "Error. No device attached over adb." >&2
+  exit 1
+}
 if [ "$(dev "id -u" | tr -d '\r')" != "0" ]; then
   echo "Device is not root. Trying adb root"
   adb root >/dev/null 2>&1 || true
   adb wait-for-device
 fi
-[ "$(dev "id -u" | tr -d '\r')" = "0" ] || { echo "Error. adb root failed. Is the device rooted?" >&2; exit 1; }
+[ "$(dev "id -u" | tr -d '\r')" = "0" ] || {
+  echo "Error. adb root failed. Is the device rooted?" >&2
+  exit 1
+}
 
 # Get device MAC address
 echo "Reading wlan0 MAC address"
 MAC=$(dev "cat /sys/class/net/wlan0/address" 2>/dev/null | tr -d ' \t\r\n')
-[ -n "$MAC" ] || { echo "Error. Could not read the wlan0 MAC from device." >&2; exit 1; }
+[ -n "$MAC" ] || {
+  echo "Error. Could not read the wlan0 MAC from device." >&2
+  exit 1
+}
 
 MAC=$(printf '%s' "$MAC" | tr 'A-F' 'a-f')
 if ! [[ "$MAC" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]]; then
@@ -112,16 +140,25 @@ esphome -s device_name "$BASE" -s device_friendly_name "$FRIENDLY" -s mac_suffix
 
 # Find compiled binary
 PROG=$(find .esphome/build -path "*/.pioenvs/$BASE/program" -type f 2>/dev/null | head -1)
-[ -n "$PROG" ] || { echo "Error. Build failed. No artifact named '$BASE' found." >&2; exit 1; }
+[ -n "$PROG" ] || {
+  echo "Error. Build failed. No artifact named '$BASE' found." >&2
+  exit 1
+}
 
 # Validate binary cross-compiled for proper target
-[ "$(od -An -j4 -N1 -t u1 "$PROG" | tr -d ' ')" = "1" ] || { echo "Error. $PROG is not ELF32" >&2; exit 1; }
-[ "$(od -An -j18 -N2 -t u2 "$PROG" | tr -d ' ')" = "40" ] || { echo "Error. $PROG is not ARM (e_machine != 0x28)" >&2; exit 1; }
+[ "$(od -An -j4 -N1 -t u1 "$PROG" | tr -d ' ')" = "1" ] || {
+  echo "Error. $PROG is not ELF32" >&2
+  exit 1
+}
+[ "$(od -An -j18 -N2 -t u2 "$PROG" | tr -d ' ')" = "40" ] || {
+  echo "Error. $PROG is not ARM (e_machine != 0x28)" >&2
+  exit 1
+}
 
 # Write hostname file
 echo "Writing hostname file for $HOSTNAME"
 mkdir -p build/
-printf '%s\n' "$HOSTNAME" > build/hostname
+printf '%s\n' "$HOSTNAME" >build/hostname
 
 # Install to device by remounting root as rw
 echo "Installing files to device."
@@ -193,18 +230,25 @@ echo "Waiting for device to boot."
 adb wait-for-device
 booted=0
 for _ in $(seq 1 60); do
-  [ "$(dev "getprop sys.boot_completed" 2>/dev/null | tr -d '\r')" = "1" ] && { booted=1; break; }
+  [ "$(dev "getprop sys.boot_completed" 2>/dev/null | tr -d '\r')" = "1" ] && {
+    booted=1
+    break
+  }
   sleep 5
 done
-[ "$booted" = 1 ] || { echo "Error. Device did not report boot_completed" >&2; exit 1; }
+[ "$booted" = 1 ] || {
+  echo "Error. Device did not report boot_completed" >&2
+  exit 1
+}
 
 # Wait for ESPHome to start
 echo "Waiting for ESPHome to start."
 ready=0
 for _ in $(seq 1 36); do
   if dev "pidof dot" 2>/dev/null | grep -q . &&
-     dev "ifconfig wlan0" 2>/dev/null | grep -q "inet addr:"; then
-    ready=1; break
+    dev "ifconfig wlan0" 2>/dev/null | grep -q "inet addr:"; then
+    ready=1
+    break
   fi
   sleep 5
 done

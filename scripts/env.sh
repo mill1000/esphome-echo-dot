@@ -1,4 +1,5 @@
 # Setup build environment
+# shellcheck shell=bash  # sourced, not executed — no shebang
 
 # Ensure file is sourced, not executed.
 if [ -z "${BASH_SOURCE:-}" ] || [ "${BASH_SOURCE:-$0}" = "$0" ]; then
@@ -7,7 +8,8 @@ if [ -z "${BASH_SOURCE:-}" ] || [ "${BASH_SOURCE:-$0}" = "$0" ]; then
 fi
 
 # Setup project root
-readonly PROJ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly PROJ_ROOT
 
 # Check if project was setup
 readonly ndk_stamp="$PROJ_ROOT/build/android-ndk-r30/.verified"

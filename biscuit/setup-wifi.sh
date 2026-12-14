@@ -4,7 +4,10 @@
 set -euo pipefail
 
 # Function to print usage
-usage() { echo "usage: setup-wifi.sh <ssid> <psk> [--hidden]" >&2; exit 2; }
+usage() {
+  echo "usage: setup-wifi.sh <ssid> <psk> [--hidden]" >&2
+  exit 2
+}
 
 # Print usage if no arguments given
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage
@@ -43,7 +46,7 @@ tmp_conf=$(mktemp)
   else
     printf 'network={\n  ssid="%s"\n  psk="%s"\n}\n' "$SSID" "$PSK"
   fi
-} > "$tmp_conf"
+} >"$tmp_conf"
 
 # Push config to device
 echo "Writing network config to /data/misc/wifi/wpa_supplicant.conf"
@@ -63,11 +66,14 @@ dev "setprop ctl.start wpa_supplicant"
 echo "Waiting for wpa_supplicant to run"
 state=""
 for _ in $(seq 1 90); do
-  state=$( { dev "wpa_cli -i wlan0 status" || true; } 2>/dev/null | sed -n 's/^wpa_state=//p')
+  state=$({ dev "wpa_cli -i wlan0 status" || true; } 2>/dev/null | sed -n 's/^wpa_state=//p')
   [ "$state" = "COMPLETED" ] && break
   sleep 1
 done
-[ "$state" = "COMPLETED" ] || { echo "Error. wpa_supplicant did not reach COMPLETED (last state: ${state:-unknown})" >&2; exit 1; }
+[ "$state" = "COMPLETED" ] || {
+  echo "Error. wpa_supplicant did not reach COMPLETED (last state: ${state:-unknown})" >&2
+  exit 1
+}
 
 # Restart DHCP for wlan0
 echo "Restarting dhcpcd-wlan0 and waiting for a lease"
@@ -77,11 +83,14 @@ dev "setprop ctl.start dhcpcd-wlan0"
 echo "Waiting for IP"
 ip=""
 for _ in $(seq 1 45); do
-  ip=$( { dev "ifconfig wlan0" || true; } 2>/dev/null | sed -n 's/^[[:space:]]*inet addr:\([0-9.]*\).*/\1/p')
+  ip=$({ dev "ifconfig wlan0" || true; } 2>/dev/null | sed -n 's/^[[:space:]]*inet addr:\([0-9.]*\).*/\1/p')
   [ -n "$ip" ] && break
   sleep 1
 done
-[ -n "$ip" ] || { echo "Error. No lease on wlan0 after 45s" >&2; exit 1; }
+[ -n "$ip" ] || {
+  echo "Error. No lease on wlan0 after 45s" >&2
+  exit 1
+}
 
 # Report IP
 echo "Wi-fi connected. wlan0 IP: $ip"

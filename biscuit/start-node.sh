@@ -24,11 +24,16 @@ for arg in "$@"; do
 done
 
 # Check if device has booted
-[ "$(getprop sys.boot_completed)" = "1" ] || { echo "Error. Device not booted." >&2; exit 1; }
+[ "$(getprop sys.boot_completed)" = "1" ] || {
+  echo "Error. Device not booted." >&2
+  exit 1
+}
 
 # Check if binary is present
-[ -x "$DAEMON" ] || { echo "Error. Daemon binary not present at $DAEMON." >&2; exit 1; }
-
+[ -x "$DAEMON" ] || {
+  echo "Error. Daemon binary not present at $DAEMON." >&2
+  exit 1
+}
 
 # Stop the OEM services
 echo "Stopping OEM services: $SERVICES"
@@ -43,7 +48,10 @@ for _ in $(seq 1 15); do
   for s in $SERVICES; do
     [ "$(getprop init.svc.$s)" = "stopped" ] || all=0
   done
-  [ "$all" = 1 ] && { ok=1; break; }
+  [ "$all" = 1 ] && {
+    ok=1
+    break
+  }
   sleep 1
 done
 if [ "$ok" != 1 ]; then
@@ -58,7 +66,7 @@ echo "OEM services stopped."
 if [ -f $DEV_ROOT/hostname ]; then
   DEV_HOSTNAME=$(cat $DEV_ROOT/hostname | tr -d ' \t\r\n')
   [ -n "$DEV_HOSTNAME" ] && [ "$DEV_HOSTNAME" != localhost ] &&
-    echo "$DEV_HOSTNAME" > /proc/sys/kernel/hostname
+    echo "$DEV_HOSTNAME" >/proc/sys/kernel/hostname
 fi
 
 # Print hostname, MAC and IP
@@ -89,7 +97,7 @@ if [ -f "$AVAHI_SERVICE" ] && [ -f "$AVAHI_CONF" ]; then
   # Replace MAC address filler in service file with actual MAC
   mkdir -p /data/misc/avahi/services
   if [ -n "$WLAN_MAC" ]; then
-    sed "s/__MAC__/$WLAN_MAC/" "$AVAHI_SERVICE" > /data/misc/avahi/services/esphome.service
+    sed "s/__MAC__/$WLAN_MAC/" "$AVAHI_SERVICE" >/data/misc/avahi/services/esphome.service
   else
     echo "Warning: failed to install the mDNS service file." >&2
   fi
@@ -141,7 +149,11 @@ nohup "$DAEMON" >"$LOG" 2>&1 </dev/null &
 sleep 3
 
 # Get process ID
+# shellcheck disable=SC2046  # intentional word splitting: pidof prints one pid per word
 set -- $(pidof $DAEMON_NAME)
-[ $# -eq 1 ] || { echo "Error. More than one daemon process found: ${*:-none}" >&2; exit 1; }
+[ $# -eq 1 ] || {
+  echo "Error. More than one daemon process found: ${*:-none}" >&2
+  exit 1
+}
 
 echo "Daemon running (pid $1)"
