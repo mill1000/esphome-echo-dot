@@ -9,9 +9,11 @@ readonly LOG=$DEV_ROOT/dot.log
 readonly AVAHI_SERVICE=$DEV_ROOT/esphome.service
 readonly AVAHI_CONF=/system/etc/avahi-daemon.conf
 
-# List of OEM services to stop. Puffin is stopped first as it can restart the ledcontroller
+# OEM services to stop
 readonly SERVICES="puffin puffinmrmd smarthomed acebuttond aceinputmanager \
-ace_eventmgr aceusagestatd usagestat_protod neo-coordinator ledcontroller avahi-daemon"
+aceusagestatd usagestat_protod neo-coordinator ledcontroller avahi-daemon \
+otad ace_otad trackerd ace_metricd ace_coex_metric acedropboxd logmgr \
+halo-hub-broker halo-bssid-scan ahe shs LocalAutoSvc UdssCampSvc amakit_server commsd assetmgrd"
 
 # Parse options
 FOREGROUND=0

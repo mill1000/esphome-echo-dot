@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <grp.h>
+#include <stdio.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -131,25 +132,56 @@ void BiscuitAudioComponent::dump_config() {
                                                     : (this->buffer_duration_ms_ == 0 ? " (disabled)" : ""));
 }
 
-bool BiscuitAudioComponent::capture_open() {
+bool BiscuitAudioComponent::capture_open(bool force) {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
-  if (this->rec_handle_ != nullptr) {
-    // Already open (e.g. the mic holds a reference): take another one.
-    this->capture_refs_++;
+  // Healthy stream: a consumer takes another reference; a force call is
+  // a no-op (its consumer already holds one — the empty read was transient).
+  if (this->rec_handle_ != nullptr && this->capture_fail_count_ < CAPTURE_FAIL_THRESHOLD) {
+    if (!force)
+      this->capture_refs_++;
     return true;
   }
+  // Closed or failing: (re)open the underlying stream. force attempts are
+  // rate-limited so a crash-looping mixer isn't hammered; a fresh consumer
+  // open always tries. Every attempt pushes the next force window out, so
+  // a failed open doesn't invite an immediate retry storm either.
+  auto now = std::chrono::steady_clock::now();
+  if (force && now < this->capture_reopen_next_)
+    return false;
+  this->capture_reopen_next_ = now + std::chrono::seconds(CAPTURE_REOPEN_BACKOFF_S);
+  // Drop a stale handle WITHOUT MixerClose: the close path talks to the
+  // mixer and can block while it is down or restarting, and a mixer restart
+  // already discarded its side of the stream, so there is nothing to tear
+  // down. Refcounts are untouched — consumers still "hold" the stream, they
+  // just held a dead one until this succeeds.
+  this->rec_handle_ = nullptr;
   if (this->api_.open_rec == nullptr)
     return false;
   const uint8_t cap_ch = this->capture_info().get_channels();
-  this->rec_handle_ = this->api_.open_rec(this->capture_stream_.c_str(), cap_ch);
-  if (this->rec_handle_ == nullptr) {
-    ESP_LOGE(AUDIO_TAG, "MixerOpenRecCh(%s,%u) rejected by mixer", this->capture_stream_.c_str(), cap_ch);
+  MixerDataTrans *h = this->api_.open_rec(this->capture_stream_.c_str(), cap_ch);
+  if (h == nullptr) {
+    ESP_LOGW(AUDIO_TAG, "capture '%s' open failed (mixer down?) — retrying in %ds", this->capture_stream_.c_str(),
+             CAPTURE_REOPEN_BACKOFF_S);
     return false;
   }
-  this->capture_refs_ = 1;
-  ESP_LOGI(AUDIO_TAG, "capture '%s' open (rate=%d ch=%d bits=%d)", this->capture_stream_.c_str(),
-           this->api_.get_rate(this->rec_handle_), this->api_.get_num_ch(this->rec_handle_),
-           this->api_.get_bits(this->rec_handle_));
+  // The mixer fills in the stream parameters asynchronously — the HAL open
+  // completes ~10 ms after MixerOpenRecCh returns on the client — so poll
+  // get_rate briefly. An unavailable rate is informational, not a failure:
+  // handles have been seen working with rate=-1, and the read-failure
+  // counter (capture_read) is the ultimate arbiter of a live stream.
+  int rate = this->api_.get_rate(h);
+  for (int i = 0; i < 10 && rate <= 0; i++) {
+    usleep(50 * 1000);
+    rate = this->api_.get_rate(h);
+  }
+  this->rec_handle_ = h;
+  this->capture_fail_count_ = 0;
+  if (!force)
+    this->capture_refs_++;  // this caller now holds the stream
+  char detail[64];
+  snprintf(detail, sizeof(detail), "rate=%d ch=%d bits=%d%s", rate, this->api_.get_num_ch(h), this->api_.get_bits(h),
+           rate > 0 ? "" : " (unverified — reads will confirm)");
+  ESP_LOGI(AUDIO_TAG, "capture '%s' open (%s)", this->capture_stream_.c_str(), detail);
   return true;
 }
 
@@ -181,8 +213,16 @@ size_t BiscuitAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
   uint32_t size = 0;
   uint32_t ts[2] = {0, 0};
   void *p = this->api_.get_buf_rec(this->rec_handle_, &status, &size, ts);
-  if (p == nullptr || status < 0 || size == 0)
+  if (p == nullptr || status < 0 || size == 0) {
+    // One zero-length read is a normal timeout; track the run so a dead
+    // stream (mixer restarted / crash-looping) can be detected and replaced
+    // by capture_open(true), which the mic thread calls on every empty read.
+    if (++this->capture_fail_count_ == CAPTURE_FAIL_THRESHOLD)
+      ESP_LOGW(AUDIO_TAG, "capture: %u consecutive read failures — stream likely dead (mixer restarted?)",
+               CAPTURE_FAIL_THRESHOLD);
     return 0;
+  }
+  this->capture_fail_count_ = 0;
   size_t n = size < max_len ? size : max_len;
   std::memcpy(buf, p, n);
   this->api_.release_buf_rec(this->rec_handle_);
@@ -298,6 +338,11 @@ void BiscuitAudioMic::stop() {
   this->state_ = microphone::STATE_STOPPING;
   if (this->capture_thread_.joinable())
     this->capture_thread_.join();
+  // Race guard: between the capture_is_open() check above and stopping_ the
+  // thread may have raced a capture_open(true); make sure the stream is really
+  // gone (capture_close() with zero refs force-closes an open handle).
+  if (this->parent_->capture_is_open())
+    this->parent_->capture_close();
   this->running_ = false;
   this->state_ = microphone::STATE_STOPPED;
   ESP_LOGI(AUDIO_TAG, "mic stopped");
@@ -311,9 +356,15 @@ void BiscuitAudioMic::capture_thread_main() {
   while (this->running_ && !this->stopping_) {
     size_t n = this->parent_->capture_read(buf.data(), buf.size());
     if (n == 0) {
-      if (!this->parent_->capture_is_open())
+      if (this->stopping_)
         break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      // An empty read is either a transient timeout or a dead stream (the
+      // mixer restarted and invalidated our handle). Ask the parent to
+      // (re)open — force attempts are rate-limited internally — and keep
+      // the thread alive either way, so capture recovers on its own when the
+      // mixer returns.
+      bool open = this->parent_->capture_open(true);
+      std::this_thread::sleep_for(open ? std::chrono::milliseconds(2) : std::chrono::milliseconds(50));
       continue;
     }
     this->publish_audio_(std::span<uint8_t>(buf.data(), n), info);

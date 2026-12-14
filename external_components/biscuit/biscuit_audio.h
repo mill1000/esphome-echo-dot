@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -33,6 +34,14 @@ static const gid_t AIPC_GID = 2901;
 static const char *const DEFAULT_CAPTURE_STREAM = "micAsr";
 /// Main content playback path (TTS + media).
 static const char *const DEFAULT_PLAYBACK_STREAM = "Music";
+/// Consecutive failed capture reads before the stream is considered dead and
+/// replaced. When the mixer is down/restarting, failed reads return promptly
+/// (the library rejects immediately — the boot self-test reports
+/// "0 frames (0 ms)"), so this trips well before a second of silence.
+static constexpr uint32_t CAPTURE_FAIL_THRESHOLD = 4;
+/// Minimum gap between recovery re-opens (a crash-looping mixer must not be
+/// hammered with stream opens).
+static constexpr int CAPTURE_REOPEN_BACKOFF_S = 3;
 
 /// The resolved libmixerAPI symbols — the pointers dlsym fills in
 /// (BiscuitAudioComponent::mixer_load), covering what the capture/playback
@@ -99,10 +108,17 @@ class BiscuitAudioComponent final : public Component {
   }
 
   // --- capture (read) surface, used by the mic ---
-  /// Open the capture stream. Reference-counted: when the stream is already
-  /// open this takes another reference and returns true. Every successful
-  /// open must be paired with a capture_close().
-  bool capture_open();
+  /// Open the capture stream — fresh open and recovery share this one entry
+  /// point. Reference-counted: when the stream is already open and healthy
+  /// this takes another reference (a recovery call does not — its consumer
+  /// already holds one). When the stream is closed, or the live handle is
+  /// failing reads because the mixer restarted and invalidated it (see
+  /// CAPTURE_FAIL_THRESHOLD), the handle is replaced. Recovery attempts are
+  /// rate-limited to one per CAPTURE_REOPEN_BACKOFF_S so a crash-looping mixer
+  /// isn't spammed; a fresh consumer open always tries. Every successful
+  /// open must be paired with a capture_close(). Returns true when the
+  /// stream is open afterwards.
+  bool capture_open(bool force = false);
   /// Drop one reference; the underlying stream is only closed with the last one.
   void capture_close();
   bool capture_is_open();
@@ -151,6 +167,10 @@ class BiscuitAudioComponent final : public Component {
   /// Guards rec_handle_/capture_refs_ (and serialises reads against open/close).
   std::mutex capture_mu_;
   uint32_t capture_refs_{0};
+  /// Recovery state (guarded by capture_mu_): consecutive failed reads on the
+  /// live handle, and the earliest time the next reopen attempt may run.
+  uint32_t capture_fail_count_{0};
+  std::chrono::steady_clock::time_point capture_reopen_next_{};
 
   BiscuitComponent *biscuit_{nullptr};
 };

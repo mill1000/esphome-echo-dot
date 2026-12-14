@@ -9,9 +9,13 @@ readonly LOG=$PREFSDIR/dot.log
 readonly AVAHI_SERVICE=$APP_ROOT/esphome.service
 readonly AVAHI_CONF=/system/etc/avahi-daemon.conf
 
-# List of OEM services to stop. Puffin is stopped first as it can restart the ledcontroller
+# OEM services to stop: voice/UI stack, software update, telemetry/metrics/log collection, Alexa runtime
+# ace_eventmgr must be left running to keep mixer alive (AIPC power server /dev/aipc/6)
+# Puffin is stopped first as it can restart the ledcontroller
 readonly SERVICES="puffin puffinmrmd smarthomed acebuttond aceinputmanager \
-ace_eventmgr aceusagestatd usagestat_protod neo-coordinator ledcontroller avahi-daemon"
+aceusagestatd usagestat_protod neo-coordinator ledcontroller avahi-daemon \
+otad ace_otad trackerd ace_metricd ace_coex_metric acedropboxd logmgr \
+halo-hub-broker halo-bssid-scan ahe shs LocalAutoSvc UdssCampSvc amakit_server commsd assetmgrd"
 
 # Network services to stop
 readonly NET_SERVICES="netmgrd wifisvc p2p_supplicant"
@@ -98,29 +102,56 @@ for _ in $(seq 1 15); do
   sleep 1
 done
 
-# Add an iptables rule if not already present (check-then-add, idempotent)
+# Add an iptables rule
 add_firewall_rule() {
-  iptables -A $1
+  chain=$1; shift
+  iptables -A "$chain" "$@" || echo "Warning: iptables -A $chain $* failed" >&2
 }
 
-# Flush existing rules 
-iptables -F INPUT
+# Flush all existing rules
+for t in filter nat mangle raw; do
+  iptables -t "$t" -F 2>/dev/null
+  iptables -t "$t" -X 2>/dev/null
+done
+for c in INPUT OUTPUT FORWARD; do
+  iptables -P "$c" DROP || echo "Warning: iptables -P $c DROP failed" >&2
+done
 
 # Allow loopback and established connections
-add_firewall_rule "INPUT -i lo -j ACCEPT"
-add_firewall_rule "INPUT -p tcp -m state --state RELATED,ESTABLISHED -j ACCEPT"
-add_firewall_rule "INPUT -p udp -m state --state RELATED,ESTABLISHED -j ACCEPT"
+add_firewall_rule INPUT -i lo -j ACCEPT
+add_firewall_rule INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
 
-# Open the dot's ports:
-#   6053: ESPHome API
-#   8928: Sendspin WS server
+# Allow ESPHome API & Sendspin
 for port in 6053 8928; do
-  add_firewall_rule "INPUT -i wlan0 -p tcp --dport $port -j ACCEPT"
+  add_firewall_rule INPUT -i wlan0 -p tcp --dport $port -j ACCEPT
 done
 
 # Allow mDNS port 5353 & IGMP membership
-add_firewall_rule "INPUT -i wlan0 -p udp --dport 5353 -j ACCEPT"
-add_firewall_rule "INPUT -p 2 -j ACCEPT"
+add_firewall_rule INPUT -i wlan0 -p udp --dport 5353 -j ACCEPT
+add_firewall_rule INPUT -p 2 -j ACCEPT
+
+# Allow loopback and established connections
+add_firewall_rule OUTPUT -o lo -j ACCEPT
+add_firewall_rule OUTPUT -o wlan0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# Allow DHCP
+add_firewall_rule OUTPUT -o wlan0 -p udp --sport 68 --dport 67 -j ACCEPT  # DHCP
+
+# Allow DNS, NTP, mDNS
+for port in 53 123 5353; do
+  add_firewall_rule OUTPUT -o wlan0 -p udp --dport $port -j ACCEPT
+done
+
+# Allow TCP DNS
+add_firewall_rule OUTPUT -o wlan0 -p tcp --dport 53 -j ACCEPT             # DNS (TCP)
+
+# Allow IGMP membership
+add_firewall_rule OUTPUT -p 2 -j ACCEPT                                   # IGMP
+
+# Allow connections to private networks (RFC1918)
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+  add_firewall_rule OUTPUT -o wlan0 -d $net -j ACCEPT
+done
 
 # Configure mDNS if files are present
 if [ -f "$AVAHI_SERVICE" ] && [ -f "$AVAHI_CONF" ]; then
