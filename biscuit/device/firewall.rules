@@ -1,0 +1,58 @@
+# ESPHome Echo Dot firewall ruleset
+# Applied on boot via iptables-restore.
+
+# Default to DROP
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT DROP [0:0]
+
+# Inbound
+# Allow loopback and establish connections
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p udp -m state --state RELATED,ESTABLISHED -j ACCEPT
+# Allow ESPHome API, Sendspin, ADB and mDNS
+-A INPUT -i wlan0 -p tcp -m tcp --dport 6053 -j ACCEPT
+-A INPUT -i wlan0 -p tcp -m tcp --dport 8928 -j ACCEPT
+-A INPUT -i wlan0 -p tcp -m tcp --dport 5555 -j ACCEPT
+-A INPUT -i wlan0 -p udp -m udp --dport 5353 -j ACCEPT
+# Allow IGMP membership for mDNS
+-A INPUT -p 2 -j ACCEPT
+
+# Outbound
+# Allow loopback and established connections
+-A OUTPUT -o lo -j ACCEPT
+-A OUTPUT -o wlan0 -p tcp -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A OUTPUT -o wlan0 -p udp -m state --state RELATED,ESTABLISHED -j ACCEPT
+# Allow DHCP, DNS, SNTP and mDNS
+-A OUTPUT -o wlan0 -p udp -m udp --sport 68 --dport 67 -j ACCEPT
+-A OUTPUT -o wlan0 -p udp -m udp --dport 53 -j ACCEPT
+-A OUTPUT -o wlan0 -p tcp -m tcp --dport 53 -j ACCEPT
+-A OUTPUT -o wlan0 -p udp -m udp --dport 123 -j ACCEPT
+-A OUTPUT -o wlan0 -p udp -m udp --dport 5353 -j ACCEPT
+# Allow IGMP membership for mDNS
+-A OUTPUT -p 2 -j ACCEPT
+# Allow RFC 1918 private networks (10/8, 172.16/12, 192.168/16)
+-A OUTPUT -d 10.0.0.0/8 -o wlan0 -j ACCEPT
+-A OUTPUT -d 172.16.0.0/12 -o wlan0 -j ACCEPT
+-A OUTPUT -d 192.168.0.0/16 -o wlan0 -j ACCEPT
+COMMIT
+
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*mangle
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:FORWARD ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+COMMIT
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT

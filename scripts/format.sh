@@ -21,7 +21,7 @@ ruff format .
 # Run yamllint
 yml_rules='line-length: disable, truthy: disable, document-start: disable'
 yamllint_opts="{extends: default, rules: {$yml_rules}}"
-yamllint -d "$yamllint_opts" dot.yaml manifest.yaml
+yamllint -d "$yamllint_opts" dot.yaml manifest.yaml biscuit/rc/services.yaml
 
 # Run clang-format
 # Exclude vendored deps: they are third-party checkouts and must not be reformatted

@@ -5,24 +5,48 @@ set -euo pipefail
 
 # Function to print usage
 usage() {
-  echo "usage: setup-wifi.sh <ssid> <psk> [--hidden]" >&2
+  echo "usage: setup-wifi.sh <ssid> <psk> [--hidden] [--device SERIAL]" >&2
   exit 2
 }
 
-# Print usage if no arguments given
-[ $# -eq 2 ] || [ $# -eq 3 ] || usage
-readonly SSID=$1
-readonly PSK=$2
-
-# Check for --hidden arg
+# Parse arguments
+SSID=""
+PSK=""
 HIDDEN=0
-if [ $# -eq 3 ]; then
-  [ "$3" = "--hidden" ] || usage
-  HIDDEN=1
+DEVICE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hidden)
+      HIDDEN=1
+      shift
+      ;;
+    --device)
+      DEVICE="${2:-}"
+      [ -n "$DEVICE" ] || usage
+      shift 2
+      ;;
+    *)
+      if [ -z "$SSID" ]; then
+        SSID="$1"
+      elif [ -z "$PSK" ]; then
+        PSK="$1"
+      else
+        usage
+      fi
+      shift
+      ;;
+  esac
+done
+[ -n "$SSID" ] && [ -n "$PSK" ] || usage
+
+# adb invocation, targeting a specific device when --device is given
+ADB=(adb)
+if [ -n "$DEVICE" ]; then
+  ADB+=(-s "$DEVICE")
 fi
 
 # Function to execute one command on the device's shell
-dev() { adb shell "$@"; }
+dev() { "${ADB[@]}" shell "$@"; }
 
 # Stop OEM wifi management
 echo "Stopping OEM Wi-Fi management services: netmgrd, wifisvc, p2p_supplicant, wpa_supplicant"
@@ -50,7 +74,7 @@ tmp_conf=$(mktemp)
 
 # Push config to device
 echo "Writing network config to /data/misc/wifi/wpa_supplicant.conf"
-adb push "$tmp_conf" /data/local/tmp/dot_wifi_conf >/dev/null
+"${ADB[@]}" push "$tmp_conf" /data/local/tmp/dot_wifi_conf >/dev/null
 rm -f "$tmp_conf"
 
 # Copy config to destination and adjust permissions

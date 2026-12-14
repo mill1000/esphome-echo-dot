@@ -64,16 +64,20 @@ Run the build script to build the ESPHome configuration `dot.yaml`.
 ### 5. Install on the device
 
 Run the install script to install and configure the Wi-Fi.
-The ESPHome binary, ffmpeg dependency and service scripts are installed to `/system/bin/dot/`. 
+
+* The ESPHome binary, ffmpeg dependency and service scripts are installed to `/system/bin/dot/`.
+* System rc files are removed and/or modified to stop OEM services and start ESPHome on boot.
+* Firewall rules are added to drop all inbound and outbound traffic except ESPHome, Sendspin, ADB and basic net protocols.
 
 ```sh
-./biscuit/install.sh <ssid> <psk> [--hidden] [--name NAME] [--no-verify]
+./biscuit/install.py <ssid> <psk> [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
 ```
 * `<ssid>` - Wi-Fi SSID to connect the device to.
 * `<psk>` - Wi-Fi password.
 * `--hidden` - Set if W-Fi SSID is hidden.
 * `--name NAME` - Customize the hostname and device name. Defaults to `echo-dot-<mac_suffix>`.
 * `--no-verify` - Skip verifying that ESPHome started after install.
+* `--device SERIAL` - ADB serial to target when more than one device is attached.
 
 ### 6. Add to Home Assistant
 
@@ -82,7 +86,7 @@ discovery — the unit advertises itself as `<name>._esphomelib._tcp`).
 
 
 ## Updating
-Re-run `install.sh` to update the device in place. There is no OTA support.
+Re-run `install.py` to update the device in place. There is no OTA support.
 
 
 ## Repository layout
@@ -142,7 +146,7 @@ manual steps (Wi-Fi, HA connection, ring), and the firewall is
 satellite-only (the OEM's inbound allowlist revoked); verified on the unit;
 gate pending on user approval — `docs/M8.md`.
 - M9 (mDNS discovery) implemented — the unit's own avahi-daemon is run with a
-static service-group file (`biscuit/esphome.service`), so the node is
+static service-group file (`biscuit/device/esphome.service`), so the node is
 discoverable by name (`echo-dot-<mac>._esphomelib._tcp`, `echo-dot-<mac>.local`) in addition to
 add-by-IP; the device hostname (kernel + DHCP option 12) carries the same
 name from a single source (`/system/bin/dot/hostname`); verified on the

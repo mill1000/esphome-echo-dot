@@ -2,14 +2,13 @@
 <!--
   Avahi service-group file for the ESPHome Echo Dot.
 
-  install.sh installs this file verbatim to /system/bin/dot/esphome.service.
+  Install this file to /system/bin/dot/esphome.service.
   The __MAC__ field is substituted at every boot before the file is copied 
   to /data/misc/avahi/services/ for avahi to read. 
   
-  The file makes the node discoverable as:
-
-    <name>._esphomelib._tcp.local.   (ESPHome API - HA discovery / add by name)
-    <name>._sendspin._tcp.local.     (Sendspin - Music Assistant discovery)
+  The device is discoverable as:
+    <name>._esphomelib._tcp.local.   (ESPHome API)
+    <name>._sendspin._tcp.local.     (Sendspin)
 -->
 <service-group>
   <name replace-wildcards="yes">%h</name>

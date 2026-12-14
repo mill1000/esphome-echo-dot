@@ -1,0 +1,132 @@
+--- /init.mt8163_amazon.rc
++++ /init.mt8163_amazon.rc
+@@ -4,7 +4,6 @@
+ import init.ace.rc
+ 
+ import init.avahi-daemon.rc
+-import init.ledcontroller.rc
+ import init.mt8163.usb.rc
+ import init.oobe.rc
+ import init.puffin.rc
+@@ -51,7 +50,6 @@
+ 
+    start shmd
+    # Note: healthcheck may require execution *after* all fs init stages
+-   start healthcheck
+    chown ace_button_mgr ace_button_mgr /sys/devices/soc/10010000.keypad/amz_privacy/state
+    chown ace_button_mgr ace_button_mgr /sys/devices/soc/10010000.keypad/amz_privacy/enable
+ 
+@@ -61,7 +59,6 @@
+     chown wifi wifi /data/ace/kvstorage/WifiCred.db
+     chown ace_messaging ace_messaging /data/ace/kvstorage/messaging.db
+     start tokend
+-    start acebuttond
+     start acethermald
+ 
+ on property:kvs_init_completed=1 && property:pwrsvcd.ready=1
+@@ -201,25 +198,8 @@
+ on property:service.nvram_init=ready
+     start mixer
+ 
+-on property:audio_mixer.init=true
+-    start BTSinkPlayer
+-    start btmanagerd
+-
+ on property:puffin.enter_power_save=1
+     start echo_power_save
+-
+-on property:com.amazon.cmbd.run=1
+-    start cmbd
+-
+-on property:com.amazon.cmbd.run=0
+-    stop cmbd
+-
+-on property:com.amazon.puffin.PUFFIN_START=1 && property:audio_mixer.init=true
+-    start puffinmrmd
+-    start puffin
+-    start cmbd
+-    start assetmgrd
+-    start dacd
+ 
+ service echo_power_save /system/bin/echo_power_save.sh
+     user root
+@@ -352,19 +332,6 @@
+     user system
+     group system
+ 
+-service assetmgrd /system/bin/assetmgrd
+-    setenv SHMLIB_DISABLE_ONLOAD true
+-    class main
+-    user davs
+-    group davs dbus aipc inet ace_kvstore ace_group ace_maplite
+-    disabled
+-
+-on property:com.amazon.assetmgrd.run=1
+-    start assetmgrd
+-
+-on property:com.amazon.assetmgrd.run=0
+-    stop assetmgrd
+-
+ # start service with user as davs to delete individual files
+ # and directories (owner as davs)
+ service davsCheckAsDavs /system/bin/davsFileCheck.sh
+@@ -387,17 +354,6 @@
+     class main
+     user audio
+     group audio dbus aipc media nvram system input gadgetsd factory_reset
+-
+-service BTSinkPlayer /system/bin/BTSinkPlayer
+-    class main
+-    user audio
+-    group audio dbus
+-
+-service acebuttond /system/bin/acebuttond
+-    class main
+-    user ace_button_mgr
+-    group aipc dbus input ace_kvstore ace_group wakelock system
+-    disabled
+ 
+ service disable_rf /system/bin/disable_rf.sh
+     user root
+@@ -422,41 +378,11 @@
+ on property:com.amazon.gadgetsd.run=0
+     stop gadgetsd
+ 
+-service ace_messaging /system/bin/ace_messaging_service
+-     class main
+-     user ace_messaging
+-     group dbus inet ace_group ace_kvstore ace_messaging aipc ace_maplite
+-
+ service tokend /system/bin/tokend
+    class main
+    user ace_tokend
+    group inet ace_kvstore ace_group dbus ace_maplite aipc
+    disabled
+-
+-service otad /system/bin/otad
+-    setenv SHMLIB_DISABLE_ONLOAD true
+-    class main
+-    user ace_otad
+-    group dbus aipc ace_kvstore ace_group inet cache
+-
+-service healthcheck /system/bin/healthcheck
+-    class main
+-    group system keystore drmrpc display_controller
+-    disabled
+-    oneshot
+-
+-service puffinmrmd /system/bin/puffinmrmd /system/etc/AlexaClientSDKConfig.json
+-    class main
+-    user puffinmrm
+-    group aipc dbus inet ace_group drmrpc system puffin puffinmrm audio keystore ace_kvstore ace_maplite
+-    disabled
+-
+-service cmbd /system/bin/cmbd
+-    class main
+-    user puffin
+-    group aipc dbus inet ace_group system puffin wifi cache shell
+-    disabled
+-    oneshot
+ 
+ service wipe_fos_flags /init.fosflags.sh wipe
+     class core

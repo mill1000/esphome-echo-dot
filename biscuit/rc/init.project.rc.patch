@@ -1,0 +1,39 @@
+--- /init.project.rc
++++ /init.project.rc
+@@ -9,31 +9,11 @@
+    symlink /dev/block/mmcblk0p4 /dev/block/by-name/tee_a
+    symlink /dev/block/mmcblk0p6 /dev/block/by-name/tee_b
+ 
+-on post-fs
+-   start avahi-daemon
+-
+ # The Puffin service must be declared at the device-specific level,
+ # as it requires device-specific config file parameters for some
+ # platforms (e.g. Doebrite).
+-service puffin /system/bin/PuffinApp /system/etc/AlexaClientSDKConfig.json /system/etc/OverlayAlexaClientSDKConfig.json
+-   class main
+-   user puffin
+-   group aipc davs dbus inet ace_kvstore ace_group drmrpc system audio keystore cache shell ace_maplite
+-   disabled
+-
+ # perfmonitord
+ import init.perfmonitord.rc
+-
+-# perfhald
+-import init.perfhald.rc
+-
+-# perfrecoveryd
+-import init.perfrecoveryd.rc
+-
+-service avahi-daemon /system/bin/avahi-daemon --no-drop-root
+-    user root
+-    group dbus
+-    disabled
+ 
+ # enable zram
+ on property:sys.boot_completed=1
+@@ -48,4 +28,3 @@
+    write /sys/kernel/mm/ksm/seeker_sleep_millisecs 50
+    write /sys/kernel/mm/ksm/mode "always"
+    write /sys/kernel/mm/ksm/run 1
+-

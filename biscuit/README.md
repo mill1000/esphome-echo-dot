@@ -3,35 +3,51 @@
 Device layer for the Echo Dot Gen 2 (`biscuit` / AEOBC / RS03QR):
 install artifacts, device-side layout, and setup material.
 
-**Install (M8):** `./install.sh <ssid> <psk> [--hidden] [--name NAME] [--no-verify]` —
-pushes the artifacts, sets up Wi-Fi, reboots into the boot story, and
-reports the unit's IP. This is the only update path (no OTA); re-running
-it updates. On-device layout and the removal story: docs/M8.md §2. The
-install also gives the unit its name — derived from its MAC, or `--name` —
-and installs the mDNS service file, so the node is discoverable by name on
-the LAN (docs/M9.md).
+**Install:** 
+```
+./install.py <ssid> <psk> [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
+```
+
+Pushes the build artifacts, removes the OEM service definitions and firewall, 
+applies the custom firewall rules, sets up Wi-Fi, verifies the ESPHome daemon starts.
 
 Contents:
 
-- `install.sh` — the install CLI (host side).
-- `setup-wifi.sh` — Wi-Fi setup: run by `install.sh`, also usable standalone
+- `install.py` — the install CLI (host side): pushes the artifacts, hardens the
+  init, configures Wi-Fi, reboots, verifies.
+- `setup-wifi.sh` — Wi-Fi setup: run by `install.py`, also usable standalone
   (user-supplied credentials).
-- `start-node.sh` — dev launcher: stops the ten OEM user-space services and
-  launches a dev daemon from `/data/local/tmp`. With the M8 install present
-  it stops the production `dot` service first, so the two daemons never run
-  at once (docs/M8.md §9.1). `--foreground` runs the daemon attached to the
-  adb session (live logs, dies with the session) — for debugging.
-- `dot.rc` — init service definition → `/system/etc/init/dot.rc`
-  (pinned: init scans only that directory for `.rc` files).
-- `dot-start.sh` — device-side boot handoff + daemon launch; sets the kernel
-  hostname, owns the firewall INPUT chain (satellite ports in, OEM rules
-  out), + installs the mDNS service file and restarts avahi (docs/M9.md) →
-  `/system/bin/dot/dot-start.sh`.
-- `led-stop.sh` — early LED stop: started by `dot.rc`'s trigger the moment
-  the OEM boot animation starts (docs/M8.md §5) →
-  `/system/bin/dot/led-stop.sh`.
-- `esphome.service` — avahi service-group file →
-  `/system/bin/dot/esphome.service`. The boot scripts copy it into the
-  static-service directory, filling `__MAC__` from the live wlan0 MAC; the
-  instance name is the `%h` wildcard (the kernel hostname), so the node
-  advertises as `echo-dot-<mac>` (docs/M9.md §4).
+- `start-node.sh` — dev launcher: stops the OEM services and the production
+  `dot` service, then launches a dev daemon from `/data/local/tmp`, so the two
+  daemons never run at once (docs/M8.md §9.1). `--foreground` runs the daemon
+  attached to the adb session (live logs, dies with the session) — for debugging.
+- `rc/` — the init inputs: the manifest, our init service definitions, and the
+  patches applied to the three mixed OEM files:
+  - `services.yaml` — the single source of truth: `remove` (rc files deleted
+    outright), `patch` (mixed files patched in place — each entry pairs a
+    patch with its device target), `add` (our own rc files),
+    `services.disallowed` and `services.expected` (the service names the
+    install enforces). Consumed by `install.py`.
+  - `dot.rc` — our init service definitions (`dot` + `dot_firewall`) →
+    `/system/etc/init/dot.rc` (pinned: init scans only that directory for
+    `.rc` files).
+  - `init.project.rc.patch`, `init.mt8163_amazon.rc.patch`, `init.ace.rc.patch`
+    — unified diffs applied on the host to the three mixed OEM files: the
+    installer pulls each target, applies the patch, and pushes it back in place.
+    Hand-maintained — re-cut by hand after a firmware bump or a change to the
+    suppressed list. The installer appends a canary comment stamped with the
+    repo's git hash to each patched file, so a re-run skips a target that has
+    already been patched.
+- `device/` — the non-`.rc` files installed to `/system/bin/dot/`:
+  - `dot-start.sh` — device-side boot handoff + daemon launch; sets the kernel
+    hostname, does the Wi-Fi handoff, installs the mDNS service file and
+    restarts avahi (docs/M9.md). The OEM-service stop and the firewall moved
+    out.
+  - `dot-firewall.sh` — oneshot: applies the on-disk firewall ruleset at boot
+    (`iptables-restore`).
+  - `firewall.rules` — the satellite firewall ruleset (default-deny; 6053/8928/
+    5555 in, mDNS + IGMP, DHCP/DNS/NTP out).
+  - `esphome.service` — avahi service-group file. The boot scripts copy it into
+    the static-service directory, filling `__MAC__` from the live wlan0 MAC; the
+    instance name is the `%h` wildcard (the kernel hostname), so the node
+    advertises as `echo-dot-<mac>` (docs/M9.md §4).
