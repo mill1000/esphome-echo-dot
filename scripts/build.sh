@@ -15,9 +15,9 @@ command -v esphome >/dev/null || { echo "Project not setup. Run: ./scripts/boots
 # Compile
 esphome compile dot.yaml "$@"
 
-# Copy the artifact
-ELF=".esphome/build/dot/.pioenvs/dot/program"
-[ -f "$ELF" ] || { echo "Compile failed, no ELF at $ELF" >&2; exit 1; }
+# Copy the artifact. The directory is named after ${device_name}
+ELF=$(ls -t .esphome/build/*/.pioenvs/*/program 2>/dev/null | head -1)
+[ -n "$ELF" ] || { echo "Compile failed, no ELF found" >&2; exit 1; }
 mkdir -p build/dot
 cp -f "$ELF" build/dot/dot
 
