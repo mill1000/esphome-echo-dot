@@ -751,6 +751,44 @@ one exists.
   changes pryon behavior (**user verification**), or the exploration findings
   are recorded conclusively — **user approval**.
 
+### M14 — Multi-device support: shared `dot` base + Echo Dot Gen 3 (`donut`)
+
+**Goal:** the same daemon and `dot.yaml` assistant layer run on the Echo Dot
+Gen 3 (`donut`, model `AEODN`) as on the Gen 2 (`biscuit`), from a shared
+device-agnostic core with a minimal per-device config — no duplication of the
+app layer, and one `dot.yaml` that is identical across devices.
+
+**Design (approved):** a C++ base class
+`DotComponent` (plus `DotAudioComponent` and the generic `platform: dot` entity
+platforms), with `BiscuitComponent` / `DonutComponent` as thin subclasses that
+supply only the hardware constants which differ. The device ID is declared as
+the base type and the subclass constructed (ESPHome's `ili9xxx` /
+`waveshare_epaper` model-select pattern), so every `platform: dot` entity
+resolves the device via `use_id(DotComponent)` and dispatches virtually into the
+right subclass. There is **no `dot:` device block** — `dot` is a library/base,
+not a controller. Device selection is a `packages:` / `!include` fragment holding
+only the `biscuit:` / `donut:` block.
+
+**Exploration — the agent finds this out:**
+- Explore the donut's hardware control surfaces — privacy/mute latch, volume,
+  action/aux buttons, LED ring, audio capture/playback paths — and its init /
+  service layout; record the findings in `docs/`.
+- Identify which OEM services to stop and which to keep, and any hardware
+  constraints the donut imposes.
+
+**Build:**
+- Generalize the shared core: move the device-agnostic logic (LED ring,
+  OEM-audio bridge, privacy/volume LIPC, key thread, entity wiring) into `dot/`;
+  reduce `biscuit/` to a thin device layer; add `donut/`.
+- Device-aware installer: pick the device by product name; per-device config +
+  service manifest.
+- Apply and verify the donut's init/service changes on the unit.
+
+**Acceptance (the gate):** `dot.yaml` + a one-line device fragment build for
+**both** devices; the donut enumerates its controls (ring, mute, privacy,
+volume, action, aux) and completes a voice turn end-to-end; the biscuit shows no
+regression; findings recorded in `docs/`. **User approval.**
+
 ---
 
 ## 7. Rules
@@ -818,6 +856,7 @@ one exists.
 | M11 | https stream plays end-to-end; http streams unaffected |
 | M12 | RSSI live in HA and reflects signal change; additional sensors sane |
 | M13 | pryon sensitivity select works live (or conclusive dead-end findings) |
+| M14 | both devices build from one `dot.yaml` + device fragment; donut enumerates controls + voice turn end-to-end; biscuit no regression |
 
 **Every row above is a user-approval gate before the next milestone proceeds.**
 
