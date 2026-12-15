@@ -1,0 +1,162 @@
+# Biscuit service manifest
+#
+# Consumed by install.py to remove, patch and install service files on device.
+#
+#   remove       OEM rc files to delete from device
+#   patch        OEM rc files to patch on device
+#   add          rc files to add to device
+#   services
+#     disallowed  service names that shouldn't exist on device
+#     expected    service names that are expected on device
+
+
+remove:
+  - /system/etc/init/ace_sensorsd.rc
+  - /system/etc/init/aceusagestatd.rc
+  - /system/etc/init/ace_usagestat_protod.rc
+  - /system/etc/init/ace_metricd.rc
+  - /system/etc/init/init.ace.coex_metric.rc
+  - /system/etc/init/init.inputmgrd.rc
+  - /system/etc/init/init.ace.messaging.rc
+  - /system/etc/init/init.ace.otad.rc
+  - /system/etc/init/init.neo-service-coordinator.rc
+  - /system/etc/init/init.neo-init.rc
+  - /system/etc/init/init.localautomationexecution.rc
+  - /system/etc/init/init.udsscamp.rc
+  - /system/etc/init/init.ama_server.rc
+  - /system/etc/init/init.commsd.rc
+  - /system/etc/init/init.uxeventd.rc
+  - /system/etc/init/init.blemesh_service.rc
+  - /system/etc/init/init.trackerd.rc
+  - /system/etc/init/acedropboxd.rc
+  - /system/etc/init/logmgr.rc
+  - /system/etc/init/shs.rc
+  - /system/etc/init/ahe_noart.rc
+  - /system/etc/init/init.provisionerd.rc
+  - /system/etc/init/init.smarthomed.rc
+  - /system/etc/init/start_animation_noart.rc
+  - /system/etc/init/stop_animation_noart.rc
+  - /system/etc/init/init.oobe.puffin.rc
+  - /vendor/etc/init/legacy-sidewalk-services.rc
+  - /vendor/etc/init/halo-msg-bridge.rc
+  - /init.ledcontroller.rc
+  - /init.perfrecoveryd.rc
+  - /system/etc/init/init.adepd.rc
+  - /system/etc/init/ffs_provisionee_svc.rc
+  - /system/etc/init/amzn_xo_tool.rc
+  - /system/etc/init/init.dacd.rc
+  - /system/etc/init/init.credential_manager_service.rc
+  - /system/etc/init/init.socks.rc
+  - /system/etc/init/init.demo_d3.rc
+  - /init.whad_cc.rc
+
+patch:
+  - src: rc/init.project.rc.patch
+    target: /init.project.rc
+  - src: rc/init.mt8163_amazon.rc.patch
+    target: /init.mt8163_amazon.rc
+  - src: rc/init.ace.rc.patch
+    target: /init.ace.rc
+
+add:
+  - src: ../common/dot.rc
+    dst: /system/etc/init/dot.rc
+
+services:
+  disallowed:
+    - ace_sensorsd
+    - aceusagestatd
+    - usagestat_protod
+    - ace_metricd
+    - ace_coex_metric
+    - aceinputmanager
+    - ace_messaging
+    - ace_otad
+    - neo-coordinator
+    - neo-init
+    - LocalAutoSvc
+    - UdssCampSvc
+    - amakit_server
+    - commsd
+    - uxeventd
+    - blemesh_service
+    - trackerd
+    - acedropboxd
+    - logmgr
+    - shs
+    - ahe
+    - ahe_firewall
+    - provisionerd
+    - smarthomed
+    - ledcontroller
+    - boot2_anim_start
+    - boot2_anim_stop
+    - def_firewall
+    - en_p2p_firewall
+    - dis_p2p_firewall
+    - en_p2p_nat
+    - dis_p2p_nat
+    - en_port_frwd
+    - dis_port_frwd
+    - oobe_setup
+    - oobed_on_boot
+    - oobed_on_press
+    - oobed_on_no_nw
+    - halo-hub-broker
+    - halo-hub-core
+    - halo-core-swp
+    - sidewalk-init
+    - halo-regiond
+    - halo-logr
+    - halo-bssid-scan
+    - halo-msg-bridge
+    - perfrecoveryd
+    - puffin
+    - avahi-daemon
+    - BTSinkPlayer
+    - acebuttond
+    - puffinmrmd
+    - otad
+    - assetmgrd
+    - btmanagerd
+    - credmgrsvc
+    - demo_d3
+    - amzn_xo_tool
+    - socks5stream
+    - dacd
+    - adepd
+    - provisionee_svc
+    - fetchtoken_reg
+    - quantum
+    - healthcheck
+    - cmbd
+
+  expected:
+    - adbd
+    - logd
+    - ueventd
+    - keystore
+    - servicemanager
+    - vold
+    - dbus
+    - kvs_util
+    - dha_service
+    - shmd
+    - store_seed
+    - securetime
+    - tokend
+    - kisd
+    - rpmb_svc
+    - wmt_launcher
+    - sntpd
+    - mixer
+    - perfmonitord
+    - ace_eventmgr
+    - netmgrd
+    - wifisvc
+    - p2p_supplicant
+    - wpa_supplicant
+    - dhcpcd-wlan0
+    - acepowerd
+    - acethermald
+    - pwrsvcd

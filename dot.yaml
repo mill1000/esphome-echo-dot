@@ -1,10 +1,12 @@
-# ESPHome config for the Echo Dot Gen 2 (biscuit) voice satellite.
+# ESPHome config for the Echo Dot voice satellite
 #
 substitutions:
+  device: biscuit  # Device selector: biscuit (Echo Dot Gen 2) or donut (Echo Dot Gen 3)
   device_name: echo-dot
   device_friendly_name: Echo Dot
   device_mac: "98:35:69:ab:f6:79"  # Dummy default MAC
   mac_suffix: "true"
+  ffmpeg_path: /system/bin/dot/ffmpeg
 
 esphome:
   name: ${device_name}
@@ -51,6 +53,12 @@ esphome:
 external_components:
   - source: external_components
 
+# Device selection: include the device-specific fragment (device-biscuit.yaml
+# or device-donut.yaml). This is the ONLY device-specific part of the build —
+# everything else in this file is device-agnostic. Select with `-s device donut`.
+packages:
+  device: !include device-${device}.yaml
+
 api:
   encryption:
     key: !secret api_key
@@ -81,17 +89,11 @@ host_compat:
     - sendspin-cpp
     - esphome/noise-c
 
-# Echo Dot Gen 2 (biscuit) device layer
-biscuit:
-  id: biscuit_device
-  audio:
-    # Limit the playback buffer to keep audio realtime
-    buffer_duration: 100ms
-
 light:
-  # Hardware LED ring
-  - platform: biscuit
-    biscuit_id: biscuit_device
+  # Hardware LED ring (IS31FL3236; shared dot core). The ring fd and frame
+  # path live on the device component (see the device fragment); this platform
+  # just wires the ring to the device.
+  - platform: dot
     ring_light:
       id: ring_hw
       internal: true
@@ -132,6 +134,7 @@ light:
           name: Rainbow
           speed: 40
           width: 8
+
       # Listening spinner
       - keyframe:
           name: Spin
@@ -232,11 +235,13 @@ light:
               mask: "00000000000015406A95BFEA"
             - time: 33ms
               mask: "0000000000000B35608AB5DF"
+
       # Responding spinner
       - keyframe:
           name: Spin Reverse
           frames: *comet_frames
           mirror: true
+
       # Error slow breathe
       - keyframe:
           name: Breathe
@@ -246,6 +251,7 @@ light:
               mask: "141414141414141414141414"
             - time: 1500ms
               mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
+
       # Thinking fast breathe
       - keyframe:
           name: Breathe Fast
@@ -255,6 +261,7 @@ light:
               mask: "141414141414141414141414"
             - time: 750ms
               mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
+
       # Mute indication
       - keyframe:
           name: Mute
@@ -295,27 +302,8 @@ light:
                 it[i] = (((i + 1) % 12) < n && show) ? current_color : Color::BLACK;
             }
 
-switch:
-  - platform: biscuit
-    biscuit_id: biscuit_device
-    mute:
-      id: mic_mute
-      name: Mute
-      restore_state: none
-      # Stop running VA if mute is enabled
-      on_turn_on:
-        - if:
-            condition:
-              voice_assistant.is_running:
-            then:
-              - voice_assistant.stop:
-    privacy_led_brightness:
-      name: Privacy LED Bright
-      restore_state: none
-
 binary_sensor:
-  - platform: biscuit
-    biscuit_id: biscuit_device
+  - platform: dot
     action:
       name: Action Key
       # Action button starts assistant, or terminates existing assistant
@@ -323,7 +311,7 @@ binary_sensor:
       on_click:
         - if:
             condition:
-              switch.is_on: mic_mute
+              binary_sensor.is_on: privacy_latch
             then: []  # muted: ignore
             else:
               - if:
@@ -337,7 +325,7 @@ binary_sensor:
                         ww: ""
     volume_up:
       id: volume_up_key
-      name: Volume Up Key
+      internal: true
       on_press:
         # Capture the level before stepping
         - lambda: 'id(volume_before) = id(dot_media_player).volume;'
@@ -351,9 +339,10 @@ binary_sensor:
         - script.execute: volume_hold_up
       on_release:
         - script.stop: volume_hold_up
+
     volume_down:
       id: volume_down_key
-      name: Volume Down Key
+      internal: true
       on_press:
         # Capture the level before stepping
         - lambda: 'id(volume_before) = id(dot_media_player).volume;'
@@ -367,14 +356,22 @@ binary_sensor:
         - script.execute: volume_hold_down
       on_release:
         - script.stop: volume_hold_down
+
     aux:
       name: Aux Plug
+
     # Hardware latch state (mute)
     privacy:
       id: privacy_latch
       internal: true
-      # Set LED ring to mute effect
       on_press:
+        # Stop a running conversation
+        - if:
+            condition:
+              voice_assistant.is_running:
+            then:
+              - voice_assistant.stop:
+        # Set LED ring to mute effect
         - lambda: !lambda |-
             auto call = id(va_leds).turn_on();
             auto lv = id(led_ring).current_values;
@@ -395,12 +392,12 @@ binary_sensor:
 
 # Mic & speaker using the OEM audio pipeline
 microphone:
-  - platform: biscuit
-    id: biscuit_mic
+  - platform: dot
+    id: dot_mic
 
 speaker:
   # OEM Music stream (48 kHz stereo)
-  - platform: biscuit
+  - platform: dot
     id: dot_speaker
     sample_rate: 48000
     num_channels: 2
@@ -614,15 +611,15 @@ media_source:
     # Compensate for latency of OEM audio pipeline
     initial_static_delay: 120ms
 
-  # ffmpeg media source for HTTP/HTTP streams
+  # ffmpeg source for HTTP media streams
   - platform: audio_ffmpeg
     id: media_source_ffmpeg
-    ffmpeg_path: /system/bin/dot/ffmpeg
+    ffmpeg_path: ${ffmpeg_path}
 
   # ffmpeg source for the announcement pipeline
   - platform: audio_ffmpeg
     id: media_source_announce
-    ffmpeg_path: /system/bin/dot/ffmpeg
+    ffmpeg_path: ${ffmpeg_path}
 
 media_player:
   - platform: speaker_source
@@ -691,9 +688,8 @@ media_player:
     sendspin_id: sendspin_hub
 
 voice_assistant:
-  id: va
   microphone:
-    - microphone: biscuit_mic
+    - microphone: dot_mic
   media_player: dot_media_player
   # Lets HA manage the mww models (it only affects mww; the Wake Engine
   # select owns which engine runs).
@@ -1108,7 +1104,7 @@ script:
     then:
       - if:
           condition:
-            switch.is_on: mic_mute
+            binary_sensor.is_on: privacy_latch
           then:
             - logger.log: "Wake word ignored: mic is muted"
           else:

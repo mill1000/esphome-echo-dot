@@ -1,6 +1,6 @@
 # esphome-echo-dot
 
-Turn a rooted Amazon Echo Dot Gen 2 (`biscuit`) into an ESPHome device and 
+Turn a rooted Amazon Echo Dot (Gen 2 `biscuit` or Gen 3 `donut`) into an ESPHome device and 
 Home Assistant voice satellite by cross-compiling the ESPHome `host` 
 platform with the Android NDK.
 
@@ -13,15 +13,15 @@ It does not attempt feature parity to the OEM firmware.
 * Supports on-device wake word via microWakeWord ("Okay Nabu"), or OEM wake engine ("Alexa").
 * Addressable RGB LED Ring. Use existing ESPHome animations or write your own in YAML.
 * Sendspin media player
-* Device controls exposed as native ESPHome entities. Buttons as `binary_sensor`, mute as a `switch`, volume on the `media_player`.
+* Device controls exposed as native ESPHome entities. Buttons as `binary_sensor`, mute as a `switch` or `button`, volume on the `media_player`.
 * Discoverable on the LAN by name via mDNS.
 
 ## Install on your device
 
-These steps assume a freshly rooted Echo Dot running firmware `update-kindle-biscuit_puffin-NS65751_user_8888_0013759592580`.
+These steps assume a freshly rooted Echo Dot (Gen 2 `biscuit` or Gen 3 `donut`) running firmware `NS65751`.
 
 **Prerequisites:**
-* A freshly rooted Echo Dot Gen 2 (biscuit)
+* A freshly rooted Echo Dot (Gen 2 `biscuit` or Gen 3 `donut`)
 * Linux
 * Python 3.12+
 * `unzip` and `openssl` packages
@@ -29,7 +29,8 @@ These steps assume a freshly rooted Echo Dot running firmware `update-kindle-bis
 ### 0. Rooting
 
 Root your Echo Dot according to the XDA thread:
-* biscuit - https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/
+* biscuit (Gen 2) - https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-2nd-gen-2016-biscuit.4761416/
+* donut (Gen 3) - https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/
 
 
 ### 1. Set up the toolchain
@@ -70,11 +71,12 @@ Run the install script to install and configure the Wi-Fi.
 * Firewall rules are added to drop all inbound and outbound traffic except ESPHome, Sendspin, ADB and basic net protocols.
 
 ```sh
-./biscuit/install.py <ssid> <psk> [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
+./devices/install.py [config] [--ssid SSID] [--psk PSK] [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
 ```
-* `<ssid>` - Wi-Fi SSID to connect the device to.
-* `<psk>` - Wi-Fi password.
-* `--hidden` - Set if W-Fi SSID is hidden.
+* `config` - ESPHome YAML config (default: `dot.yaml`).
+* `--ssid SSID` - Wi-Fi SSID to connect the device to. Omit to skip Wi-Fi configuration.
+* `--psk PSK` - Wi-Fi password.
+* `--hidden` - Set if Wi-Fi SSID is hidden.
 * `--name NAME` - Customize the hostname and device name. Defaults to `echo-dot-<mac_suffix>`.
 * `--no-verify` - Skip verifying that ESPHome started after install.
 * `--device SERIAL` - ADB serial to target when more than one device is attached.
@@ -99,10 +101,12 @@ scripts/                        bootstrap.py / env.sh / artifacts.py / build.sh 
 external_components/            device-specific components (incl. overrides
                                 of ESPHome internals — map in
                                 external_components/README.md)
-biscuit/                        device layer 
+devices/                        provisioning resources: install.py, per-device
+                                rc/ (manifests + init patches), common/ (service
+                                scripts + firewall rules)
 external_components/host_compat/deps/
                                 third-party source as pinned git submodules
-docs/                           one file per milestone (M0.md … M13.md)
+docs/                           one file per milestone (M0.md … M14.md)
 build/  models/  references/    local state / artifacts — gitignored
 ```
 
@@ -146,8 +150,14 @@ manual steps (Wi-Fi, HA connection, ring), and the firewall is
 satellite-only (the OEM's inbound allowlist revoked); verified on the unit;
 gate pending on user approval — `docs/M8.md`.
 - M9 (mDNS discovery) implemented — the unit's own avahi-daemon is run with a
-static service-group file (`biscuit/device/esphome.service`), so the node is
+static service-group file (`devices/common/esphome.service`), so the node is
 discoverable by name (`echo-dot-<mac>._esphomelib._tcp`, `echo-dot-<mac>.local`) in addition to
 add-by-IP; the device hostname (kernel + DHCP option 12) carries the same
 name from a single source (`/system/bin/dot/hostname`); verified on the
 unit (LAN-side browsing); gate pending on user approval — `docs/M9.md`.
+- M14 (multi-device support: shared `dot` base + Echo Dot Gen 3 `donut`)
+complete — both devices build from one `dot.yaml` (device fragment via
+`packages:`), the shared ESPHome core lives in `external_components/dot/`,
+and both daemons are verified on hardware (API + Sendspin + inputs + ring +
+OEM audio + voice turn with audio); provisioning reworked around the shared
+`devices/utils.py` module — `docs/M14.md`.

@@ -1,0 +1,22 @@
+--- /init.mt8167.rc
++++ /init.mt8167.rc
+@@ -87,7 +87,6 @@
+ 
+     # start dbus for bluetooth and avahi
+     start dbus
+-    start avahi-daemon
+ 
+     # Support legacy paths
+     symlink /sdcard /storage/sdcard0
+@@ -1160,11 +1159,6 @@
+     user dbus
+     group dbus net_bt_admin
+ 
+-service avahi-daemon /system/bin/avahi-daemon --no-drop-root
+-    user root
+-    group dbus
+-    disabled
+-
+ service bluetoothd /system/bin/bluetoothd -n
+     class main
+     socket bluetooth stream 660 bluetooth bluetooth

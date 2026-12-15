@@ -1,6 +1,6 @@
-#include "biscuit_audio.h"
+#include "dot_audio.h"
 
-#include "biscuit.h"
+#include "common.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -19,20 +19,20 @@
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
-namespace esphome::biscuit {
+namespace esphome::dot {
 
 // ===========================================================================
-//  BiscuitAudioComponent — mixer client + stream handles
+//  DotAudioComponent — mixer client + stream handles
 // ===========================================================================
 
-void BiscuitAudioComponent::set_master_volume(float volume) {
-  if (this->biscuit_ == nullptr)
-    return;
+void DotAudioComponent::set_master_volume(float volume) {
+  // The OEM master volume is a plain audiod LIPC property (shared core — see
+  // common.h); no device-layer involvement.
   int v = static_cast<int>(volume * 100.0f + 0.5f);
-  this->biscuit_->volume_set(clamp(v, 0, 100));
+  audiod_volume_set(clamp(v, 0, 100));
 }
 
-void BiscuitAudioComponent::adopt_aipc_group() {
+void DotAudioComponent::adopt_aipc_group() {
   if (getgid() == AIPC_GID)
     return;
   gid_t groups[1] = {AIPC_GID};
@@ -43,7 +43,7 @@ void BiscuitAudioComponent::adopt_aipc_group() {
   }
 }
 
-bool BiscuitAudioComponent::mixer_load() {
+bool DotAudioComponent::mixer_load() {
   this->api_.handle = dlopen(MIXER_LIB, RTLD_NOW | RTLD_GLOBAL);
   if (this->api_.handle == nullptr) {
     ESP_LOGE(AUDIO_TAG, "dlopen(%s): %s", MIXER_LIB, dlerror());
@@ -75,7 +75,7 @@ bool BiscuitAudioComponent::mixer_load() {
   return true;
 }
 
-void BiscuitAudioComponent::setup() {
+void DotAudioComponent::setup() {
   if (!this->mixer_load()) {
     this->mark_failed();
     return;
@@ -84,10 +84,10 @@ void BiscuitAudioComponent::setup() {
   auto pi = this->playback_info();
   ESP_LOGI(AUDIO_TAG, "OEM audio ready (capture=%s playback=%s %uHz %uch s%d)", this->capture_stream_.c_str(),
            this->playback_stream_.c_str(), pi.get_sample_rate(), pi.get_channels(), pi.get_bits_per_sample());
-  std::thread(&BiscuitAudioComponent::capture_self_test, this).detach();
+  std::thread(&DotAudioComponent::capture_self_test, this).detach();
 }
 
-void BiscuitAudioComponent::capture_self_test() {
+void DotAudioComponent::capture_self_test() {
   // Give the rest of setup a moment to settle, then verify capture end-to-end.
   std::this_thread::sleep_for(std::chrono::seconds(2));
   if (!this->capture_open()) {
@@ -117,7 +117,7 @@ void BiscuitAudioComponent::capture_self_test() {
   this->capture_close();
 }
 
-void BiscuitAudioComponent::dump_config() {
+void DotAudioComponent::dump_config() {
   ESP_LOGCONFIG(AUDIO_TAG, "OEM Audio");
   ESP_LOGCONFIG(AUDIO_TAG, "  Capture stream:  %s", this->capture_stream_.c_str());
   ESP_LOGCONFIG(AUDIO_TAG, "  Playback stream: %s", this->playback_stream_.c_str());
@@ -132,7 +132,7 @@ void BiscuitAudioComponent::dump_config() {
                                                     : (this->buffer_duration_ms_ == 0 ? " (disabled)" : ""));
 }
 
-bool BiscuitAudioComponent::capture_open(bool force) {
+bool DotAudioComponent::capture_open(bool force) {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   // Healthy stream: a consumer takes another reference; a force call is
   // a no-op (its consumer already holds one — the empty read was transient).
@@ -185,7 +185,7 @@ bool BiscuitAudioComponent::capture_open(bool force) {
   return true;
 }
 
-void BiscuitAudioComponent::capture_close() {
+void DotAudioComponent::capture_close() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return;
@@ -200,12 +200,12 @@ void BiscuitAudioComponent::capture_close() {
   ESP_LOGI(AUDIO_TAG, "capture '%s' closed", this->capture_stream_.c_str());
 }
 
-bool BiscuitAudioComponent::capture_is_open() {
+bool DotAudioComponent::capture_is_open() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   return this->rec_handle_ != nullptr;
 }
 
-size_t BiscuitAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
+size_t DotAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return 0;
@@ -229,7 +229,7 @@ size_t BiscuitAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
   return n;
 }
 
-bool BiscuitAudioComponent::playback_open() {
+bool DotAudioComponent::playback_open() {
   if (this->play_handle_ != nullptr)
     return true;
   if (this->api_.open_play == nullptr)
@@ -247,7 +247,7 @@ bool BiscuitAudioComponent::playback_open() {
   return true;
 }
 
-void BiscuitAudioComponent::playback_close() {
+void DotAudioComponent::playback_close() {
   if (this->play_handle_ == nullptr)
     return;
   this->api_.close(this->play_handle_);
@@ -255,7 +255,7 @@ void BiscuitAudioComponent::playback_close() {
   ESP_LOGI(AUDIO_TAG, "playback '%s' closed", this->playback_stream_.c_str());
 }
 
-size_t BiscuitAudioComponent::playback_write(const uint8_t *buf, size_t len) {
+size_t DotAudioComponent::playback_write(const uint8_t *buf, size_t len) {
   if (this->play_handle_ == nullptr)
     return 0;
   size_t off = 0;
@@ -275,37 +275,37 @@ size_t BiscuitAudioComponent::playback_write(const uint8_t *buf, size_t len) {
   return off;
 }
 
-size_t BiscuitAudioComponent::playback_buffered_bytes() {
+size_t DotAudioComponent::playback_buffered_bytes() {
   if (this->play_handle_ == nullptr || this->api_.get_num_bytes == nullptr)
     return 0;
   return static_cast<size_t>(this->api_.get_num_bytes(this->play_handle_));
 }
 
-size_t BiscuitAudioComponent::playback_buffer_cap_bytes() const {
+size_t DotAudioComponent::playback_buffer_cap_bytes() const {
   if (this->buffer_duration_ms_ == 0)
     return 0;
   return this->playback_info().ms_to_bytes(this->buffer_duration_ms_);
 }
 
-void BiscuitAudioComponent::playback_flush() {
+void DotAudioComponent::playback_flush() {
   if (this->play_handle_ == nullptr || this->api_.flush == nullptr)
     return;
   this->api_.flush(this->play_handle_);
 }
 
-int BiscuitAudioComponent::playback_underflow_ms() {
+int DotAudioComponent::playback_underflow_ms() {
   if (this->play_handle_ == nullptr || this->api_.underflow_ms == nullptr)
     return -1;
   return this->api_.underflow_ms(this->play_handle_);
 }
 
 // ===========================================================================
-//  BiscuitAudioMic — AFE-processed capture published to ESPHome
+//  DotAudioMic — AFE-processed capture published to ESPHome
 // ===========================================================================
 
-void BiscuitAudioMic::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
+void DotAudioMic::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
 
-void BiscuitAudioMic::start() {
+void DotAudioMic::start() {
   // Always take a capture reference, even when already running: capture_open()
   // is refcounted and reuses an already-open stream, so every consumer holds
   // its own reference and one consumer's stop() can never yank the stream out
@@ -319,12 +319,12 @@ void BiscuitAudioMic::start() {
   this->state_ = microphone::STATE_STARTING;
   this->stopping_ = false;
   this->running_ = true;
-  this->capture_thread_ = std::thread(&BiscuitAudioMic::capture_thread_main, this);
+  this->capture_thread_ = std::thread(&DotAudioMic::capture_thread_main, this);
   this->state_ = microphone::STATE_RUNNING;
   ESP_LOGI(AUDIO_TAG, "mic running");
 }
 
-void BiscuitAudioMic::stop() {
+void DotAudioMic::stop() {
   if (!this->running_)
     return;
   // Release our reference first. If other consumers still hold the stream,
@@ -348,7 +348,7 @@ void BiscuitAudioMic::stop() {
   ESP_LOGI(AUDIO_TAG, "mic stopped");
 }
 
-void BiscuitAudioMic::capture_thread_main() {
+void DotAudioMic::capture_thread_main() {
   auto info = this->parent_->capture_info();
   // One mixer block for micAsr is 800 samples (50 ms); size the read buffer to it.
   const size_t block = info.frames_to_bytes(800);
@@ -372,17 +372,17 @@ void BiscuitAudioMic::capture_thread_main() {
 }
 
 // ===========================================================================
-//  BiscuitSpeaker — OEM Music stream speaker (mixer output)
+//  DotSpeaker — OEM Music stream speaker (mixer output)
 // ===========================================================================
 
-void BiscuitSpeaker::start() {
+void DotSpeaker::start() {
   if (this->state_ == speaker::STATE_RUNNING)
     return;
   this->start_requested_ = true;
   App.wake_loop_threadsafe();
 }
 
-void BiscuitSpeaker::loop() {
+void DotSpeaker::loop() {
   if (this->start_requested_.exchange(false)) {
     if (this->state_ != speaker::STATE_RUNNING)
       this->do_start_();
@@ -393,12 +393,12 @@ void BiscuitSpeaker::loop() {
   }
 }
 
-void BiscuitSpeaker::set_volume(float volume) {
+void DotSpeaker::set_volume(float volume) {
   Speaker::set_volume(volume);
   this->parent_->set_master_volume(volume);
 }
 
-void BiscuitSpeaker::stop() {
+void DotSpeaker::stop() {
   if (this->state_ == speaker::STATE_STOPPED)
     return;
   this->stop_requested_ = true;
@@ -410,7 +410,7 @@ static inline uint64_t ring_now_us() {
       .count();
 }
 
-void BiscuitSpeaker::do_start_() {
+void DotSpeaker::do_start_() {
   this->state_ = speaker::STATE_RUNNING;
   this->parent_->playback_open();
   this->play_finish_us_ = 0;
@@ -418,11 +418,11 @@ void BiscuitSpeaker::do_start_() {
   this->oem_underflow_ms_ = -1;
   this->oem_underflow_total_ms_ = 0;
   this->writer_running_ = true;
-  this->writer_thread_ = std::thread(&BiscuitSpeaker::writer_thread_main_, this);
+  this->writer_thread_ = std::thread(&DotSpeaker::writer_thread_main_, this);
   ESP_LOGI(AUDIO_TAG, "music stream running");
 }
 
-void BiscuitSpeaker::do_stop_() {
+void DotSpeaker::do_stop_() {
   this->state_ = speaker::STATE_STOPPED;
   this->writer_running_ = false;
   this->ring_cv_.notify_all();
@@ -438,9 +438,9 @@ void BiscuitSpeaker::do_stop_() {
   ESP_LOGI(AUDIO_TAG, "music stream stopped");
 }
 
-void BiscuitSpeaker::finish() { this->do_stop_(); }
+void DotSpeaker::finish() { this->do_stop_(); }
 
-void BiscuitSpeaker::ensure_ring_() {
+void DotSpeaker::ensure_ring_() {
   size_t want = 0;
   if (this->audio_stream_info_.get_sample_rate() > 0) {
     want = this->audio_stream_info_.ms_to_bytes(100);
@@ -454,7 +454,7 @@ void BiscuitSpeaker::ensure_ring_() {
   }
 }
 
-void BiscuitSpeaker::writer_thread_main_() {
+void DotSpeaker::writer_thread_main_() {
   // Read 10 ms chunks (1920 bytes) from the ring and accumulate into a
   // 9600-byte OEM block (50 ms at 48 kHz stereo s16). A partial block is
   // zero-padded on starvation so the OEM stream keeps real-time pace.
@@ -557,7 +557,7 @@ void BiscuitSpeaker::writer_thread_main_() {
   }
 }
 
-size_t BiscuitSpeaker::play(const uint8_t *data, size_t length) {
+size_t DotSpeaker::play(const uint8_t *data, size_t length) {
   if (this->state_ != speaker::STATE_RUNNING)
     this->start();
   this->ensure_ring_();
@@ -582,9 +582,9 @@ size_t BiscuitSpeaker::play(const uint8_t *data, size_t length) {
   return written;
 }
 
-bool BiscuitSpeaker::has_buffered_data() const {
+bool DotSpeaker::has_buffered_data() const {
   std::lock_guard<std::mutex> lock(this->ring_mu_);
   return this->ring_used_ > 0;
 }
 
-}  // namespace esphome::biscuit
+}  // namespace esphome::dot

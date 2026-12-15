@@ -1,4 +1,4 @@
-# Biscuit service manifest
+# Donut service manifest
 #
 # Consumed by install.py to remove, patch and install service files on device.
 #
@@ -8,6 +8,13 @@
 #   services
 #     disallowed  service names that shouldn't exist on device
 #     expected    service names that are expected on device
+#
+# Donut (Echo Dot Gen 3, donut_puffin / AEODN) differs from biscuit in one key
+# way: acebuttond is KEPT. It owns the com.doppler.buttond muteState LIPC
+# property that the ESPHome mute switch drives (the donut privacy latch is
+# engage-only in software, so the software muteState is the controllable path).
+# ace_eventmgr and mixer are likewise load-bearing for the OEM audio pipeline
+# and stay. securetime is not defined on this firmware, so it is not expected.
 
 
 remove:
@@ -51,15 +58,17 @@ remove:
   - /init.whad_cc.rc
 
 patch:
-  - src: init.project.rc.patch
+  - src: rc/init.project.rc.patch
     target: /init.project.rc
-  - src: init.mt8163_amazon.rc.patch
-    target: /init.mt8163_amazon.rc
-  - src: init.ace.rc.patch
+  - src: rc/init.ace.rc.patch
     target: /init.ace.rc
+  - src: rc/init.mt8516.rc.patch
+    target: /init.mt8516.rc
+  - src: rc/init.mt8167.rc.patch
+    target: /init.mt8167.rc
 
 add:
-  - src: dot.rc
+  - src: ../common/dot.rc
     dst: /system/etc/init/dot.rc
 
 services:
@@ -114,7 +123,6 @@ services:
     - puffin
     - avahi-daemon
     - BTSinkPlayer
-    - acebuttond
     - puffinmrmd
     - otad
     - assetmgrd
@@ -143,7 +151,6 @@ services:
     - dha_service
     - shmd
     - store_seed
-    - securetime
     - tokend
     - kisd
     - rpmb_svc
@@ -160,3 +167,4 @@ services:
     - acepowerd
     - acethermald
     - pwrsvcd
+    - acebuttond  # mute daemon that publishes com.doppler.buttond muteState

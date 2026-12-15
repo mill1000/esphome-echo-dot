@@ -1,11 +1,11 @@
 #pragma once
 
 // Binding declarations for the OEM mixer client library (libmixerAPI.so) on the
-// Echo Dot Gen 2 (biscuit_puffin). This is the mixer client API — the only
+// Echo Dot (biscuit, donut). This is the mixer client API — the only
 // supported way to reach the audio pipeline on this unit: the library brokers
 // every stream through the `mixer` daemon (uid audio), which owns the hardware
 // and the AFE. We never touch ALSA directly, and the library is never bundled —
-// it ships in /system/lib and is dlopen'ed at runtime (biscuit_audio.cpp).
+// it ships in /system/lib and is dlopen'ed at runtime (dot_audio.cpp).
 //
 // ABI evidence:
 //   - symbol presence: `llvm-nm -D --defined-only libmixerAPI.so` exports every
@@ -24,7 +24,7 @@
 // Declarations only. Nothing here is linked against libmixerAPI.so: the
 // prototypes exist so the call sites are type-checked and the ABI is recorded,
 // and the resolved function pointers are obtained by dlsym (see MixerApi in
-// biscuit_audio.h, which derives every pointer type from these declarations).
+// dot_audio.h, which derives every pointer type from these declarations).
 // The exported symbol name is identical to the declared name for each entry
 // point, so the dlsym string in mixer_load() is the only thing that can drift
 // from the declaration; a mismatch surfaces as a null pointer, which
@@ -54,7 +54,7 @@ typedef struct MixerDataTrans MixerDataTrans;
 //
 // Opening creates the client control file /data/mixer_streams/<name>; the mixer
 // reads it through the client's supplementary group aipc (gid 2901), so the
-// calling process must adopt that gid first (AIPC_GID, biscuit_audio.h) or the
+// calling process must adopt that gid first (AIPC_GID, dot_audio.h) or the
 // open fails with "AddStream: Failed to open".
 MixerDataTrans *MixerOpenRecCh(const char *name, int num_channels);
 
@@ -97,7 +97,7 @@ int MixerReleaseBufPlay(MixerDataTrans *handle, uint32_t written_bytes);
 // the playback queue. Verified on-device (references/device_libs/depth_test.c):
 // it rises by one slot per MixerReleaseBufPlay and falls as the DSP consumes
 // it, so it is a true depth query. The daemon uses it to cap how deep the OEM
-// buffer is allowed to run (BiscuitAudioComponent::playback_buffered_bytes).
+// buffer is allowed to run (DotAudioComponent::playback_buffered_bytes).
 uint32_t MixerGetNumBytes(MixerDataTrans *handle);
 
 // Discard every committed-but-unplayed slot and return the stream to an empty,
@@ -105,13 +105,13 @@ uint32_t MixerGetNumBytes(MixerDataTrans *handle);
 // (references/device_libs/flush_test.c): occupancy drops to 0 immediately and
 // subsequent MixerGetBufPlay/MixerReleaseBufPlay keep working. Used for an
 // instant stop instead of draining the queue at real time
-// (BiscuitAudioComponent::playback_flush).
+// (DotAudioComponent::playback_flush).
 int MixerFlush(MixerDataTrans *handle);
 
 // Milliseconds of playback underflow the DSP has seen on this stream. Sampled
 // by references/device_libs/depth_test.c (stayed 0 through fill/drain cycles);
 // the daemon reads it after every block commit and logs increases
-// (BiscuitAudioComponent::playback_underflow_ms). Treat the units as
+// (DotAudioComponent::playback_underflow_ms). Treat the units as
 // "whatever the OEM counts" — a monotone counter we diff, not a calibration.
 int MixerGetUnderflowMs(MixerDataTrans *handle);
 

@@ -1,0 +1,13 @@
+--- /init.ace.rc
++++ /init.ace.rc
+@@ -26,10 +26,3 @@
+ # Start ACE daemons
+ 
+ 
+-# Bluetooth daemon
+-service btmanagerd /system/bin/btmanagerd
+-    class main
+-    user root
+-    group aipc bluetooth net_bt_admin dbus ace_kvstore net_bt_stack ace_group
+-    disabled
+-

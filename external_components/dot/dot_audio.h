@@ -20,7 +20,7 @@
 
 #include "libmixer.h"
 
-namespace esphome::biscuit {
+namespace esphome::dot {
 
 static const char *const AUDIO_TAG = "oem_audio";
 
@@ -44,7 +44,7 @@ static constexpr uint32_t CAPTURE_FAIL_THRESHOLD = 4;
 static constexpr int CAPTURE_REOPEN_BACKOFF_S = 3;
 
 /// The resolved libmixerAPI symbols — the pointers dlsym fills in
-/// (BiscuitAudioComponent::mixer_load), covering what the capture/playback
+/// (DotAudioComponent::mixer_load), covering what the capture/playback
 /// paths need. Every member's type is derived from libmixer.h
 /// (`decltype(&MixerOpenRecCh)` and friends), so a pointer can never carry a
 /// signature that disagrees with the documented ABI; only the dlsym symbol
@@ -76,13 +76,15 @@ struct MixerApi {
   }
 };
 
-class BiscuitComponent;  // fwd (device layer; LIPC surface)
-class BiscuitSpeaker;    // fwd
-
 /// Central OEM audio pipeline. Owns the mixer client and the two stream
 /// handles (one capture, one playback), and exposes a small synchronous
 /// read/write surface to the mic and speaker entities.
-class BiscuitAudioComponent final : public Component {
+///
+/// Device-agnostic: identical on biscuit and donut (same libmixerAPI.so, same
+/// AFE capture stream, same Music playback stream). The OEM master volume is
+/// driven straight through audiod (see common.h), so this component has no
+/// dependency on a device layer.
+class DotAudioComponent final : public Component {
  public:
   void set_capture_stream(const std::string &s) { this->capture_stream_ = s; }
   void set_playback_stream(const std::string &s) { this->playback_stream_ = s; }
@@ -143,8 +145,6 @@ class BiscuitAudioComponent final : public Component {
   /// the speaker diffs it and logs increases). -1 when unavailable.
   int playback_underflow_ms();
 
-  // --- device layer ---
-  void set_biscuit(BiscuitComponent *b) { this->biscuit_ = b; }
   /// Master speaker volume (0..1) → audiod MainVolume (0..100).
   void set_master_volume(float volume);
 
@@ -171,15 +171,13 @@ class BiscuitAudioComponent final : public Component {
   /// live handle, and the earliest time the next reopen attempt may run.
   uint32_t capture_fail_count_{0};
   std::chrono::steady_clock::time_point capture_reopen_next_{};
-
-  BiscuitComponent *biscuit_{nullptr};
 };
 
 /// The OEM microphone: reads the AFE-processed capture (micAsr) on a dedicated
 /// thread and publishes it to ESPHome's mic data callbacks.
-class BiscuitAudioMic final : public microphone::Microphone, public Component {
+class DotAudioMic final : public microphone::Microphone, public Component {
  public:
-  void set_parent(BiscuitAudioComponent *parent) { this->parent_ = parent; }
+  void set_parent(DotAudioComponent *parent) { this->parent_ = parent; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
   void start() override;
@@ -188,7 +186,7 @@ class BiscuitAudioMic final : public microphone::Microphone, public Component {
  protected:
   void capture_thread_main();
 
-  BiscuitAudioComponent *parent_{nullptr};
+  DotAudioComponent *parent_{nullptr};
   std::thread capture_thread_;
   std::atomic<bool> running_{false};
   std::atomic<bool> stopping_{false};
@@ -196,9 +194,9 @@ class BiscuitAudioMic final : public microphone::Microphone, public Component {
 
 /// The OEM Music stream speaker: the mixer's output. Buffers incoming PCM and
 /// writes full blocks to the hardware playback stream.
-class BiscuitSpeaker final : public speaker::Speaker, public Component {
+class DotSpeaker final : public speaker::Speaker, public Component {
  public:
-  void set_parent(BiscuitAudioComponent *parent) { this->parent_ = parent; }
+  void set_parent(DotAudioComponent *parent) { this->parent_ = parent; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override {}
   void loop() override;
@@ -225,7 +223,7 @@ class BiscuitSpeaker final : public speaker::Speaker, public Component {
   void ensure_ring_();
   void writer_thread_main_();
 
-  BiscuitAudioComponent *parent_{nullptr};
+  DotAudioComponent *parent_{nullptr};
   std::vector<uint8_t> ring_;
   size_t ring_head_{0};
   size_t ring_tail_{0};
@@ -246,4 +244,4 @@ class BiscuitSpeaker final : public speaker::Speaker, public Component {
   int oem_underflow_total_ms_{0};
 };
 
-}  // namespace esphome::biscuit
+}  // namespace esphome::dot

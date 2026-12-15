@@ -1,0 +1,21 @@
+# Echo Dot Gen 2 (biscuit) device fragment
+
+biscuit:
+  frame_path: /sys/devices/soc/11007000.i2c/i2c-0/0-003f/frame
+  audio:
+    # Limit the playback buffer to keep audio realtime.
+    buffer_duration: 100ms
+
+switch:
+  # Mute switch
+  - platform: dot
+    mute:
+      id: mic_mute
+      name: Mute
+      restore_state: none
+
+  # The mute LED has a brightness switch
+  - platform: dot
+    privacy_led_brightness:
+      name: Privacy LED Bright
+      restore_state: none

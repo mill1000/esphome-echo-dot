@@ -1,0 +1,20 @@
+# Echo Dot Gen 3 (donut) device fragment
+
+donut:
+  frame_path: /sys/devices/platform/soc/11009000.i2c/i2c-0/0-003f/frame
+  audio:
+    # Limit the playback buffer to keep audio realtime.
+    buffer_duration: 100ms
+
+button:
+  # Mute button
+  # Unlike biscuit, donut can't disable mute from software
+  - platform: dot
+    mute:
+      name: Mute
+
+binary_sensor:
+  # Expose mute state as binary sensor
+  - platform: dot
+    privacy:
+      name: Muted
