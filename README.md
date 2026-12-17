@@ -83,8 +83,8 @@ Run the install script to install and configure the Wi-Fi.
 
 ### 6. Add to Home Assistant
 
-Manually add the ESPHome device to Home Assistant (by IP, or via mDNS
-discovery — the unit advertises itself as `<name>._esphomelib._tcp`).
+Add the device to Home Assistant just like any other ESPHome device. The device 
+should be discoverable via mDNS but can also be manually added to HA by IP.
 
 
 ## Updating
