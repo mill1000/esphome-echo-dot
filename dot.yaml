@@ -262,12 +262,15 @@ light:
             - time: 750ms
               mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
 
-      # Mute indication
+      # Mute indication alternating LEDs fade in and out
       - keyframe:
           name: Mute
+          interpolate: true
           frames:
-            - time: 1000ms
-              colors: "FF0000000000000000FF0000000000000000FF0000000000000000FF0000000000000000"
+            - time: 1200ms
+              colors: "000000FF0000000000FF0000000000FF0000000000FF0000000000FF0000000000FF0000"
+            - time: 1200ms
+              colors: "800000B30000800000B30000800000B30000800000B30000800000B30000800000B30000"
 
       # Volume indication: N of 12 segments lit at the current volume
       - addressable_lambda:
