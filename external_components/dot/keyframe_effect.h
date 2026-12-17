@@ -70,11 +70,13 @@ class KeyframeLightEffect : public light::AddressableLightEffect {
   /// running the other way round the ring with the head still leading.
   void set_reverse(bool reverse) { this->reverse_ = reverse; }
 
-  /// Codegen only: reflect each frame's contents spatially -- segment i is
-  /// drawn from segment KEYFRAME_SEGMENTS-1-i -- so the animation runs the
-  /// other way round the ring with its shape preserved (a mirrored comet keeps
-  /// its head leading). Orthogonal to `reverse` (playback order); both may be
-  /// set at once.
+  /// Codegen only: reflect each frame's contents spatially about the axis
+  /// through segment 0 (the ring's top) and segment 6 -- segment i is drawn
+  /// from segment (KEYFRAME_SEGMENTS - i) % KEYFRAME_SEGMENTS -- so the
+  /// animation runs the other way round the ring with its shape preserved and
+  /// segment 0 a fixed point (a mirrored comet keeps its head leading and,
+  /// when the source animation starts at segment 0, still starts there).
+  /// Orthogonal to `reverse` (playback order); both may be set at once.
   void set_mirror(bool mirror) { this->mirror_ = mirror; }
 
   /// Codegen only: glide between consecutive frames instead of stepping
@@ -128,8 +130,10 @@ class KeyframeLightEffect : public light::AddressableLightEffect {
         it[i] = Color::BLACK;
         continue;
       }
-      // Mirror reads segment i from segment KEYFRAME_SEGMENTS-1-i.
-      const size_t src = this->mirror_ ? (KEYFRAME_SEGMENTS - 1 - i) : i;
+      // Mirror reads segment i from segment (KEYFRAME_SEGMENTS - i) %
+      // KEYFRAME_SEGMENTS: reflection about the axis through segment 0 (top)
+      // and segment 6, so segment 0 is a fixed point.
+      const size_t src = this->mirror_ ? ((KEYFRAME_SEGMENTS - i) % KEYFRAME_SEGMENTS) : i;
       const uint8_t *seg = &f.data[src * 3];
       Color c = (f.mode == KEYFRAME_MODE_COLOR) ? Color(seg[0], seg[1], seg[2]) : current_color * seg[0];
       if (t > 0.0f) {

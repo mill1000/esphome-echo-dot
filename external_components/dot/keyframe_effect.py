@@ -18,8 +18,9 @@ Playback options:
 
 - ``loop``: wrap around at the end (default).
 - ``reverse``: play the frame table backward.
-- ``mirror``: reflect each frame's segments spatially (segment i drawn from
-  segment 11-i).
+- ``mirror``: reflect each frame's segments spatially about the axis through
+  segment 0 (the ring's top) and segment 6 (segment i drawn from segment
+  (12 - i) % 12), so segment 0 is a fixed point.
 - ``interpolate``: glide between consecutive frames instead of stepping
 """
 
