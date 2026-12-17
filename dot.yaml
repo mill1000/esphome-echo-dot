@@ -269,37 +269,26 @@ light:
             - time: 1000ms
               colors: "FF0000000000000000FF0000000000000000FF0000000000000000FF0000000000000000"
 
-      # Volume indication: N of 12 segments lit at the current volume (the
-      # volume_indicator script shows it briefly on vol +/- presses).
+      # Volume indication: N of 12 segments lit at the current volume
       - addressable_lambda:
           name: Volume
           update_interval: 100ms
           lambda: |-
             int n = (int) lroundf(id(dot_media_player).volume * 12.0f);
-            // Boundary flash: when the volume press could not move the level
-            // (already at the min/max edge in the pressed direction) the bar
-            // blinks instead of holding steady — "you are at the edge".
-            // MAX blinks the whole ring; MIN blinks a single segment.
+            
+            // Flash when at extremes
             bool show = true;
             if (id(volume_blink))
-              // ~2 Hz square wave, starting on so the flash is visible the
-              // instant the key is pressed.
               show = ((millis() - id(volume_flash_start)) % 500u) < 250u;
-            // Volume 0 draws nothing at rest, so the final "down" press reads
-            // as "now silent" instead of a dead key holding the last LED lit.
-            // The one exception is the min-edge flash: it blinks segment 11
-            // (the bar's origin, just left of the top) together with segment
-            // 10 — its neighbour on the opposite side, i.e. the other direction
-            // from the way the bar fills.
+
             if (n < 1) {
+            // Draw nothing at volume 0
               for (int i = 0; i < 12; i++)
-                it[i] = (id(volume_blink) && show && (i == 10 || i == 11)) ? current_color : Color::BLACK;
+                it[i] = (id(volume_blink) && show && i == 0) ? current_color : Color::BLACK;
             } else {
-              // The bar's origin sits one segment left of the top: segment 0 is
-              // at the top and indices increase clockwise, so "left of top"
-              // is segment 11. The bar therefore covers {11, 0, 1, ..., n-2}.
+              // Draw up to volume N
               for (int i = 0; i < 12; i++)
-                it[i] = (((i + 1) % 12) < n && show) ? current_color : Color::BLACK;
+                it[i] = (i < n && show) ? current_color : Color::BLACK;
             }
 
 binary_sensor:
