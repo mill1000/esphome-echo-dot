@@ -278,7 +278,7 @@ light:
           update_interval: 100ms
           lambda: |-
             int n = (int) lroundf(id(dot_media_player).volume * 12.0f);
-            
+
             // Flash when at extremes
             bool show = true;
             if (id(volume_blink))
