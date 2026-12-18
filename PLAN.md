@@ -724,7 +724,10 @@ item**; the rest is an explore-and-expose sweep.
 - **Exploration:** the agent enumerates what telemetry this unit actually
   offers — Wi-Fi RSSI (driver/wpa_supplicant), CPU load, memory, SoC
   temperature, and anything else discoverable — and records what is and isn't
-  available (known: the Dot Gen 2 has **no ambient light sensor**).
+  available (~~known: the Dot Gen 2 has **no ambient light sensor**~~ —
+  disproved at M12: biscuit carries a TSL2584 ALS exposed via IIO
+  (`calibrated_lux`), donut a TSL2572; it is one of the eight delivered
+  entities, docs/M12.md §3).
 - **Build:** RSSI as a live `sensor` entity; the agent exposes the sensible
   subset of the discovered sensors (CPU load / memory / temperature are wanted
   at low priority).
