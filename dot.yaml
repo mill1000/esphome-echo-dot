@@ -244,13 +244,13 @@ light:
 
       # Error slow breathe
       - keyframe:
-          name: Breathe
+          name: Error Breathe
           interpolate: true
           frames:
             - time: 1500ms
-              mask: "141414141414141414141414"
+              colors: "140000140000140000140000140000140000140000140000140000140000140000140000"
             - time: 1500ms
-              mask: "FFFFFFFFFFFFFFFFFFFFFFFF"
+              colors: "FF0000FF0000FF0000FF0000FF0000FF0000FF0000FF0000FF0000FF0000FF0000FF0000"
 
       # Thinking fast breathe
       - keyframe:
@@ -277,13 +277,17 @@ light:
           name: Volume
           update_interval: 100ms
           lambda: |-
-            int n = (int) lroundf(id(dot_media_player).volume * 12.0f);
+            // Record time of initial run
+            static uint32_t flash_start = 0;
+            if (initial_run)
+              flash_start = millis();
 
-            // Flash when at extremes
+            // Determine if LEDs should blink
             bool show = true;
             if (id(volume_blink))
-              show = ((millis() - id(volume_flash_start)) % 500u) < 250u;
+              show = ((millis() - flash_start) % 500u) < 250u;
 
+            int n = (int) lroundf(id(dot_media_player).volume * 12.0f);
             if (n < 1) {
             // Draw nothing at volume 0
               for (int i = 0; i < 12; i++)
@@ -319,15 +323,10 @@ binary_sensor:
       id: volume_up_key
       internal: true
       on_press:
-        # Capture the level before stepping
-        - lambda: 'id(volume_before) = id(dot_media_player).volume;'
-        # Step up one ring
-        - lambda: |-
-            int target = lroundf(id(dot_media_player).volume * 12.0f) + 1;
-            if (target > 12)
-              target = 12;
-            id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
-        - script.execute: volume_indicator
+        - script.execute:
+            id: volume_step
+            delta: 1
+        - script.execute: ring_show_volume
         - script.execute: volume_hold_up
       on_release:
         - script.stop: volume_hold_up
@@ -336,15 +335,10 @@ binary_sensor:
       id: volume_down_key
       internal: true
       on_press:
-        # Capture the level before stepping
-        - lambda: 'id(volume_before) = id(dot_media_player).volume;'
-        # Step down one ring
-        - lambda: |-
-            int target = lroundf(id(dot_media_player).volume * 12.0f) - 1;
-            if (target < 0)
-              target = 0;
-            id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
-        - script.execute: volume_indicator
+        - script.execute:
+            id: volume_step
+            delta: -1
+        - script.execute: ring_show_volume
         - script.execute: volume_hold_down
       on_release:
         - script.stop: volume_hold_down
@@ -352,7 +346,7 @@ binary_sensor:
     aux:
       name: Aux Plug
 
-    # Hardware latch state (mute)
+    # Hardware privacy (mute) latch state
     privacy:
       id: privacy_latch
       internal: true
@@ -363,24 +357,10 @@ binary_sensor:
               voice_assistant.is_running:
             then:
               - voice_assistant.stop:
-        # Set LED ring to mute effect
-        - lambda: !lambda |-
-            auto call = id(va_leds).turn_on();
-            auto lv = id(led_ring).current_values;
-            float b = lv.get_brightness();
-            call.set_state(true);
-            call.set_brightness(b > 0.2f ? b : 0.2f);
-            call.set_effect("Mute");
-            call.perform();
+        - script.execute: ring_muted
       # Restore LED ring
       on_release:
-        - if:
-            condition:
-              lambda: return id(va_in_error);
-            then:
-              - script.execute: ring_error
-            else:
-              - script.execute: ring_ready
+        - script.execute: ring_idle
 
     # SoC Throttling
     thermal_throttle:
@@ -717,10 +697,11 @@ voice_assistant:
   auto_gain: 0dBFS
   volume_multiplier: 1.0
   on_client_connected:
-    - lambda: 'id(ha_connected) = true;'
-    # ring_ready stops the boot animation and, if the error state had taken
-    # the ring over, restores the user's setting (it also clears the flag).
-    - script.execute: ring_ready
+    # Set connected flag and reset any VA error
+    - lambda: !lambda |-
+        id(ha_connected) = true;
+        id(va_error) = false;
+    - script.execute: ring_idle
   on_client_disconnected:
     - lambda: 'id(ha_connected) = false;'
     # HA unreachable: cancel anything in flight and show the error state.
@@ -760,8 +741,8 @@ voice_assistant:
     - script.execute: stop_word_on
   on_end:
     # NB: HA sends RUN_END after an ERROR too, so this also runs on the error
-    # path — conversation_cleanup checks va_in_error and leaves the error ring
-    # to ring_error_timeout instead of taking the ring over.
+    # path — conversation_cleanup settles via ring_idle, which leaves the error
+    # ring to ring_error_timeout instead of taking the ring over.
     - script.execute: conversation_cleanup
   on_error:
     # Log the code: the component only ESP_LOGE:s the generic errors, the
@@ -785,164 +766,96 @@ voice_assistant:
           - script.execute: ring_error_timeout
 
 globals:
-  # Set by ring_error (which runs on on_error for non-ignored codes, on HA
-  # disconnect, and on unmute-while-disconnected), cleared by ring_ready
-  # (reconnect / error timeout / unmute-while-healthy) or a new turn. While
-  # set, end-of-turn cleanup must not take the ring over (HA sends RUN_END
-  # after ERROR too).
-  - id: va_in_error
+  # Voice assistant error
+  - id: va_error
     type: bool
     initial_value: 'false'
-  # What the ring was showing before a brief indication (the volume bar)
-  # took over, so the indication can hand back. "None" = no effect.
+  # Previous LED ring effect
   - id: ring_prev_effect
     type: std::string
-    initial_value: '"None"'
-  # Whether the assistant overlay (va_leds) was on before the volume bar took
-  # over: off means the ring was idle (the user's LED Ring), so the bar hands
-  # back there; on means resume the previous overlay effect.
-  - id: ring_was_overlay
-    type: bool
-    initial_value: 'false'
-  # Volume indicator: the media level before the last volume-key press (the
-  # key action is synchronous and clamping, so comparing before/after tells
-  # "moved" from "hit the edge"), whether the press hit the min/max edge (blink
-  # the bar), and when the blink started (so it begins on).
-  - id: volume_before
-    type: float
-    initial_value: '1.0'
+  # Blink volume indicators
   - id: volume_blink
     type: bool
     initial_value: 'false'
-  - id: volume_flash_start
-    type: uint32_t
-    initial_value: '0'
-  # True from the first HA connection until it drops (the boot watchdog
-  # checks it).
+  # HA/API connected
   - id: ha_connected
     type: bool
     initial_value: 'false'
-  # The user's wake-word sensitivity pick, remembered while the sensitivity
-  # select is masked on pryon (no sensitivity model) and
-  # restored on mww.
+  # Wake word sensitivity
   - id: mww_sensitivity_saved
     type: std::string
     initial_value: '"Slightly sensitive"'
 
 script:
-  # --- LED ring phases ------------------------------------------------------
-  # The assistant states are light effects on the internal ring (va_leds),
-  # coloured from the user's LED Ring setting — so they play even when the
-  # user switched the ring off, without forcing it on (the ring goes back to
-  # the user's setting when the turn ends). Only the error state mandates its
-  # own colour (red). Starting an effect that already runs does not restart
-  # it, so the state triggers are idempotent.
-  - id: ring_ready
+  # LED Ring states & animations
+  - id: ring_muted
     then:
-      # The error state is over (reconnect / timeout / unmute-while-healthy):
-      # clear the flag so end-of-turn cleanup takes the ring over again.
-      - lambda: 'id(va_in_error) = false;'
-      # While muted the mute indicator owns the ring. Re-assert it here rather
-      # than leaving whatever was up: a late client connect (or a boot that
-      # raced the mute) can otherwise strand the boot "connecting" rainbow over
-      # the mute indicator with nothing to clear it. Re-asserting is idempotent
-      # -- Mute is a static indicator, so restarting it is invisible. The check
-      # follows the hardware latch (privacy sensor), matching what drives the
-      # ring's mute indication -- not the intent-side Mute switch.
-      - if:
-          condition:
-            binary_sensor.is_on: privacy_latch
-          then:
-            - lambda: !lambda |-
-                auto call = id(va_leds).turn_on();
-                auto lv = id(led_ring).current_values;
-                float b = lv.get_brightness();
-                call.set_state(true);
-                call.set_brightness(b > 0.2f ? b : 0.2f);
-                call.set_effect("Mute");
-                call.perform();
-          else:
-            # Hand the ring back: stop the assistant overlay, then re-assert
-            # the user's setting — but only when the ring is ON; a ring the
-            # user left OFF stays OFF (the overlay must not force it on).
-            #
-            # A plain light.turn_off is enough to stop the overlay: the action
-            # emits set_state(false), and ESPHome auto-stops a running effect
-            # on an explicit turn-off (LightCall::validate_ "Auto turn off
-            # effect"). Do NOT add set_effect(0) here — a turn-off call that
-            # carries an effect is rejected ("cannot start effect when
-            # turning off"), which would clear the flag and leave the effect
-            # running over the shared ring.
-            - light.turn_off:
-                id: va_leds
-            - if:
-                condition:
-                  light.is_on: led_ring
-                then:
-                  - light.turn_on:
-                      id: led_ring
-  # Assistant animations run on the internal ring (va_leds) coloured from the
-  # user's LED Ring setting — so they play even when the user switched the ring
-  # off, without forcing it on. The ring returns to the user's setting when the
-  # turn ends (ring_ready).
+      - lambda: !lambda |-
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          call.set_brightness(b > 0.2f ? b : 0.2f);
+          call.set_effect("Mute");
+          call.perform();
+
+  # Return the ring to "idle" state
+  - id: ring_idle
+    then:
+      - lambda: !lambda |-
+          // Show error animation if VA error or API disconnected
+          if (id(va_error) || !id(ha_connected)) {
+            id(ring_error).execute();
+            return;
+          }
+
+          // Show mute animation
+          if (id(privacy_latch).state) {
+            id(ring_muted).execute();
+            return;
+          }
+
+          // Disable internal ring so no effect is displayed
+          id(va_leds).make_call().set_state(false).perform();
+
+          // Reset back to user facing setting
+          if (id(led_ring).current_values.is_on())
+            id(led_ring).make_call().set_state(true).perform();
+
+  # Assistant listening
   - id: ring_listening
     then:
-      - lambda: !lambda |-
-          auto call = id(va_leds).turn_on();
-          auto lv = id(led_ring).current_values;
-          float b = lv.get_brightness();
-          call.set_state(true);
-          call.set_brightness(b > 0.2f ? b : 0.2f);
-          call.set_red(lv.get_red());
-          call.set_green(lv.get_green());
-          call.set_blue(lv.get_blue());
-          call.set_effect("Spin");
-          call.perform();
+      - script.execute:
+          id: ring_set_effect
+          effect: Spin
+          brightness: -1  # Use existing
+
+  # Assistant thinking
   - id: ring_thinking
     then:
-      - lambda: !lambda |-
-          auto call = id(va_leds).turn_on();
-          auto lv = id(led_ring).current_values;
-          float b = lv.get_brightness();
-          call.set_state(true);
-          call.set_brightness(b > 0.2f ? b : 0.2f);
-          call.set_red(lv.get_red());
-          call.set_green(lv.get_green());
-          call.set_blue(lv.get_blue());
-          call.set_effect("Breathe Fast");
-          call.perform();
+      - script.execute:
+          id: ring_set_effect
+          effect: Breathe Fast
+          brightness: -1  # Use existing
+
+  # Assistant replying
   - id: ring_replying
     then:
-      - lambda: !lambda |-
-          auto call = id(va_leds).turn_on();
-          auto lv = id(led_ring).current_values;
-          float b = lv.get_brightness();
-          call.set_state(true);
-          call.set_brightness(b > 0.2f ? b : 0.2f);
-          call.set_red(lv.get_red());
-          call.set_green(lv.get_green());
-          call.set_blue(lv.get_blue());
-          call.set_effect("Spin Reverse");
-          call.perform();
+      - script.execute:
+          id: ring_set_effect
+          effect: Spin Reverse
+          brightness: -1  # Use existing
+
+  # Error condition
   - id: ring_error
     then:
-      # The error state mandates red (full brightness — it must be seen) as a
-      # breathing ring on the internal ring. The user's LED Ring setting is
-      # untouched (it lives on led_ring), so recovery is just ring_ready — no
-      # save/restore needed. Not saved: a restart must not restore the error
-      # colour over the user's setting.
-      - lambda: !lambda |-
-          id(va_in_error) = true;
-          auto call = id(va_leds).turn_on();
-          call.set_state(true);
-          call.set_red(1.0f);
-          call.set_green(0.0f);
-          call.set_blue(0.0f);
-          call.set_brightness(1.0f);
-          call.set_effect("Breathe");
-          call.set_publish(true);
-          call.set_save(false);
-          call.perform();
+      - lambda: 'id(va_error) = true;'
+      # Show error effect at full brightness
+      - script.execute:
+          id: ring_set_effect
+          effect: Error Breathe
+          brightness: 1.0
+
   - id: ring_error_timeout
     mode: restart
     then:
@@ -953,7 +866,29 @@ script:
             not:
               voice_assistant.is_running:
           then:
-            - script.execute: ring_ready
+            # Error window over: drop the latch and settle -- ring_idle re-shows
+            # the error only if HA dropped in the meantime.
+            - lambda: 'id(va_error) = false;'
+            - script.execute: ring_idle
+
+  # Set an effect on the LED ring
+  - id: ring_set_effect
+    parameters:
+      effect: string
+      brightness: float
+    then:
+      - lambda: !lambda |-
+          auto call = id(va_leds).turn_on();
+          auto lv = id(led_ring).current_values;
+          float b = lv.get_brightness();
+          call.set_state(true);
+          // Use existing brightness unless a valid brightness was supplied
+          call.set_brightness(brightness >= 0.0f ? brightness : (b > 0.2f ? b : 0.2f));
+          call.set_red(lv.get_red());
+          call.set_green(lv.get_green());
+          call.set_blue(lv.get_blue());
+          call.set_effect(effect);
+          call.perform();
 
   # --- Boot watchdog ------------------------------------------------------------
   # While the daemon waits for HA the ring runs the boot animation
@@ -971,69 +906,57 @@ script:
           then:
             - script.execute: ring_error
 
-  # --- Brief indications ------------------------------------------------------
-  # Volume indication: show the current level on the ring (N of 12 segments
-  # lit, full ring at max), then hand back whatever the ring was showing
-  # before. A second press restarts the bar (mode: restart) and the bar
-  # tracks the level live; the hand-back remembers the pre-bar state, never
-  # the bar itself.
-  - id: volume_indicator
+  # Show current volume on ring, blinking if limits reached
+  - id: ring_show_volume
     mode: restart
     then:
       - lambda: !lambda |-
-          // Remember what the ring was showing so the bar can hand back: if the
-          // assistant overlay (va_leds) was off the ring was idle (the user's
-          // LED Ring) and the bar returns there; otherwise resume the previous
-          // overlay effect (an assistant animation or the mute indicator).
+          // Get current effect
           const std::string cur = id(va_leds).get_effect_name().str();
-          // Snapshot the pre-bar state only on a FRESH press. A restart while
-          // the bar is still up (another key press) would otherwise record the
-          // bar itself as the "previous" state (ring_was_overlay=true), and the
-          // hand-back would then resume "None" -- leaving va_leds on with no
-          // effect running: a solid ring that never clears.
+
+          // Save existing effect as long as its not the volume effect
           if (cur != "Volume") {
-            id(ring_was_overlay) = id(va_leds).remote_values.is_on();
             id(ring_prev_effect) = cur;
           }
-          // The volume-key action ran before this script and clamped the level:
-          // if the volume did not move, the press hit the min/max edge — blink
-          // the bar ("you are at the edge") instead of holding it steady.
-          id(volume_blink) =
-              fabsf(id(dot_media_player).volume - id(volume_before)) < 0.0001f;
-          id(volume_flash_start) = millis();
-      - lambda: !lambda |-
-          // Draw the bar on the internal ring, coloured from the user's LED Ring.
-          auto call = id(va_leds).turn_on();
-          auto lv = id(led_ring).current_values;
-          float b = lv.get_brightness();
-          call.set_state(true);
-          call.set_brightness(b > 0.2f ? b : 0.2f);
-          call.set_red(lv.get_red());
-          call.set_green(lv.get_green());
-          call.set_blue(lv.get_blue());
-          call.set_effect("Volume");
-          call.perform();
+
+      # Display the volume effect for a while
+      - script.execute:
+          id: ring_set_effect
+          effect: Volume
+          brightness: -1
       - delay: 2.5s
-      - lambda: 'id(volume_blink) = false;'
-      # Only hand back if the bar is STILL what the ring is showing. If a
-      # voice-assistant event (or ring_ready) took the ring over during the
-      # bar, the ring already reflects the current state, and resuming the
-      # effect captured at press time would stomp it — e.g. replay "Spin
-      # Reverse" after the reply ended and the VA went idle.
-      - if:
-          condition:
-            lambda: return id(va_leds).get_effect_name().str() == "Volume";
-          then:
-            - if:
-                condition:
-                  lambda: return id(ring_was_overlay);
-                then:
-                  - lambda: !lambda |-
-                      auto call = id(va_leds).turn_on();
-                      call.set_effect(id(ring_prev_effect));
-                      call.perform();
-                else:
-                  - script.execute: ring_ready
+      - lambda: !lambda |-
+          // Restore ring only if volume effect is still active
+          if (id(va_leds).get_effect_name().str() != "Volume")
+            return;
+
+          // If a previous effect was active, restore it
+          if (!id(ring_prev_effect).empty()) {
+            auto call = id(va_leds).turn_on();
+            call.set_effect(id(ring_prev_effect));
+            call.perform();
+          } else {
+            id(ring_idle).execute();
+          }
+
+    # Step volume up or down
+  - id: volume_step
+    parameters:
+      delta: int  # +1 up, -1 down
+    then:
+      - lambda: !lambda |-
+          const float before = id(dot_media_player).volume;
+
+          int target = lroundf(id(dot_media_player).volume * 12.0f) + delta;
+          if (target > 12)
+            target = 12;
+          if (target < 0)
+            target = 0;
+
+          id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
+
+          // If no change occurred, the volume limits were hit, enable the blink animation
+          id(volume_blink) = fabsf(id(dot_media_player).volume - before) < 0.0001f;
 
   # --- Press-and-hold volume repeat -------------------------------------------
   # One step already happened on press (in the key's on_press); these scripts
@@ -1050,13 +973,10 @@ script:
           condition:
             binary_sensor.is_on: volume_up_key
           then:
-            - lambda: 'id(volume_before) = id(dot_media_player).volume;'
-            - lambda: |-
-                int target = lroundf(id(dot_media_player).volume * 12.0f) + 1;
-                if (target > 12)
-                  target = 12;
-                id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
-            - script.execute: volume_indicator
+            - script.execute:
+                id: volume_step
+                delta: 1
+            - script.execute: ring_show_volume
             - delay: 150ms
   - id: volume_hold_down
     mode: restart
@@ -1066,13 +986,10 @@ script:
           condition:
             binary_sensor.is_on: volume_down_key
           then:
-            - lambda: 'id(volume_before) = id(dot_media_player).volume;'
-            - lambda: |-
-                int target = lroundf(id(dot_media_player).volume * 12.0f) - 1;
-                if (target < 0)
-                  target = 0;
-                id(dot_media_player).make_call().set_volume(target / 12.0f).perform();
-            - script.execute: volume_indicator
+            - script.execute:
+                id: volume_step
+                delta: -1
+            - script.execute: ring_show_volume
             - delay: 150ms
 
   # --- Sensitivity masking -------------------------------------------------------
@@ -1110,7 +1027,7 @@ script:
           id: mix_input_media
           decibel_reduction: 20
           duration: 0.0s
-      - lambda: 'id(va_in_error) = false;'
+      - lambda: 'id(va_error) = false;'
       - script.execute: ring_listening  # immediate feedback; HA events refine it
       - voice_assistant.start:
           wake_word: !lambda |-
@@ -1154,7 +1071,7 @@ script:
 
   # --- End-of-turn cleanup --------------------------------------------------
   # Normal end (on_end): wait for the assistant to be fully stopped, unduck,
-  # close the stop-word gate (unless music still plays), ring ready.
+  # close the stop-word gate (unless music still plays), ring idle.
   - id: conversation_cleanup
     mode: restart
     then:
@@ -1162,12 +1079,7 @@ script:
           not:
             voice_assistant.is_running:
       - script.execute: unduck_and_gate
-      - if:
-          condition:
-            not:
-              lambda: return id(va_in_error);
-          then:
-            - script.execute: ring_ready
+      - script.execute: ring_idle
   # Abort (error / HA disconnect): no waiting, no ring — the caller decides
   # the ring (error red, or stays red until reconnect), so this never races it.
   - id: abort_cleanup
