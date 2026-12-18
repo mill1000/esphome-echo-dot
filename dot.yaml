@@ -16,39 +16,14 @@ esphome:
   build_flags:
     - -static-libstdc++
   on_boot:
-    # Start the wake engine restored from the Wake Engine select (the select's
-    # set_action does not fire on boot restore). Priority below the wake
-    # engines' own setup priority (AFTER_CONNECTION=100) — setup runs
-    # highest-first, so the default 600 would fire before the components are
-    # set up.
+    # Reduce priority until after network is up
     priority: 50
     then:
-      - lambda: !lambda |-
-          const bool pryon_engine = id(wake_engine).current_option() == "pryon";
-          if (pryon_engine) {
-            // Keep HA's active wake-word list honest: the mww model is not
-            // what runs on the pryon engine.
-            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
-              model->disable();
-            id(pryon_wake).set_wake_words_runtime({"ALEXA"});
-            id(pryon_wake).start();
-          } else {
-            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
-              model->enable();
-            id(mww).start();
-          }
-
-      # Startup animation
-      - light.turn_on:
-          id: va_leds
-          effect: Rainbow
+      # Start boot animation
+      - script.execute: ring_boot
 
       # Mask/restore the sensitivity select to match the engine just started
       - script.execute: sync_sensitivity_to_engine
-
-      # Boot watchdog: the ring animates "connecting" while the daemon waits
-      # for HA.
-      - script.execute: boot_watchdog
 
 external_components:
   - source: external_components
@@ -697,19 +672,17 @@ voice_assistant:
   auto_gain: 0dBFS
   volume_multiplier: 1.0
   on_client_connected:
-    # Set connected flag and reset any VA error
-    - lambda: !lambda |-
-        id(ha_connected) = true;
-        id(va_error) = false;
+    # Reset any stale VA error
+    - lambda: 'id(va_error) = false;'
+    # Enable wake words on HA connection
+    - script.execute: wake_engine_start
     - script.execute: ring_idle
   on_client_disconnected:
-    - lambda: 'id(ha_connected) = false;'
-    # HA unreachable: cancel anything in flight and show the error state.
-    # The red ring stays until on_client_connected — abort_cleanup owns no
-    # ring.
+    # Stop any assistant activity and disable the wake word
     - voice_assistant.stop:
+    - script.execute: wake_engine_stop
     - script.execute: abort_cleanup
-    - script.execute: ring_error
+    - script.execute: va_set_error
   on_start:
     # Fallback duck for runs HA starts on its own (never via
     # start_assistant). The primary duck happens immediately in
@@ -742,7 +715,7 @@ voice_assistant:
   on_end:
     # NB: HA sends RUN_END after an ERROR too, so this also runs on the error
     # path — conversation_cleanup settles via ring_idle, which leaves the error
-    # ring to ring_error_timeout instead of taking the ring over.
+    # ring to va_set_error_with_timeout instead of taking the ring over.
     - script.execute: conversation_cleanup
   on_error:
     # Log the code: the component only ESP_LOGE:s the generic errors, the
@@ -760,10 +733,9 @@ voice_assistant:
             - lambda: return code != "duplicate_wake_up_detected";
             - lambda: return code != "stt-no-text-recognized";
         then:
-          # ring_error (via ring_error_timeout) owns the error flag: it saves
-          # the user's ring setting on first entry and takes the ring over.
+          # Enter the error phase; settles itself after a few seconds.
           - script.execute: abort_cleanup
-          - script.execute: ring_error_timeout
+          - script.execute: va_set_error_with_timeout
 
 globals:
   # Voice assistant error
@@ -775,10 +747,6 @@ globals:
     type: std::string
   # Blink volume indicators
   - id: volume_blink
-    type: bool
-    initial_value: 'false'
-  # HA/API connected
-  - id: ha_connected
     type: bool
     initial_value: 'false'
   # Wake word sensitivity
@@ -803,8 +771,8 @@ script:
   - id: ring_idle
     then:
       - lambda: !lambda |-
-          // Show error animation if VA error or API disconnected
-          if (id(va_error) || !id(ha_connected)) {
+          // Show error animation if VA error or no API connection
+          if (id(va_error) || voice_assistant::global_voice_assistant->get_api_connection() == nullptr) {
             id(ring_error).execute();
             return;
           }
@@ -849,27 +817,11 @@ script:
   # Error condition
   - id: ring_error
     then:
-      - lambda: 'id(va_error) = true;'
       # Show error effect at full brightness
       - script.execute:
           id: ring_set_effect
           effect: Error Breathe
           brightness: 1.0
-
-  - id: ring_error_timeout
-    mode: restart
-    then:
-      - script.execute: ring_error
-      - delay: 3s
-      - if:
-          condition:
-            not:
-              voice_assistant.is_running:
-          then:
-            # Error window over: drop the latch and settle -- ring_idle re-shows
-            # the error only if HA dropped in the meantime.
-            - lambda: 'id(va_error) = false;'
-            - script.execute: ring_idle
 
   # Set an effect on the LED ring
   - id: ring_set_effect
@@ -890,21 +842,18 @@ script:
           call.set_effect(effect);
           call.perform();
 
-  # --- Boot watchdog ------------------------------------------------------------
-  # While the daemon waits for HA the ring runs the boot animation
-  # ("connecting"). If HA has not connected within the timeout, the waiting
-  # is over: show the error state (red breathing) instead of animating
-  # forever. A late connect still recovers via on_client_connected.
-  - id: boot_watchdog
+  # Boot animation
+  - id: ring_boot
     mode: restart
     then:
+      - light.turn_on:
+          id: va_leds
+          effect: Rainbow
       - delay: 60s
-      - if:
-          condition:
-            not:
-              lambda: return id(ha_connected);
-          then:
-            - script.execute: ring_error
+      - lambda: !lambda |-
+          // If no connection made, set ring to "idle" to display error
+          if (voice_assistant::global_voice_assistant->get_api_connection() == nullptr)
+            id(ring_idle).execute();
 
   # Show current volume on ring, blinking if limits reached
   - id: ring_show_volume
@@ -939,7 +888,28 @@ script:
             id(ring_idle).execute();
           }
 
-    # Step volume up or down
+  # Set VA error and display error effect
+  - id: va_set_error
+    then:
+      - lambda: 'id(va_error) = true;'
+      - script.execute: ring_idle
+
+  # Set transient VA error
+  - id: va_set_error_with_timeout
+    mode: restart
+    then:
+      - script.execute: va_set_error
+      - delay: 3s
+      - if:
+          condition:
+            not:
+              voice_assistant.is_running:
+          then:
+            # Clear error and restore to idle
+            - lambda: 'id(va_error) = false;'
+            - script.execute: ring_idle
+
+  # Step volume up or down
   - id: volume_step
     parameters:
       delta: int  # +1 up, -1 down
@@ -1012,26 +982,61 @@ script:
             id(wake_word_sensitivity).publish_state(id(mww_sensitivity_saved));
           }
 
+  # Start the selected wake word engine
+  - id: wake_engine_start
+    then:
+      - lambda: !lambda |-
+          const bool pryon_engine = id(wake_engine).current_option() == "pryon";
+          if (pryon_engine) {
+            // Keep HA's active wake-word list honest: the mww model is not
+            // what runs on the pryon engine.
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->disable();
+            id(pryon_wake).set_wake_words_runtime({"ALEXA"});
+            id(pryon_wake).start();
+          } else {
+            if (auto *model = id(mww).get_model_by_id("okay_nabu"))
+              model->enable();
+            id(mww).start();
+          }
+
+  # Stop the active wake word engine
+  - id: wake_engine_stop
+    then:
+      - lambda: !lambda |-
+          if (id(wake_engine).current_option() == "pryon") {
+            id(pryon_wake).stop();
+          } else {
+            id(mww).stop();
+          }
+
   # --- Assistant control ---------------------------------------------------
   - id: start_assistant
     parameters:
       ww: string  # the detected wake word ("" for the action button)
     then:
-      # Duck the music here, on the local wake-word / action-key event — the
-      # earliest possible moment. Ducking only on voice_assistant.on_start
-      # audibly lagged the duck, because on_start fires after the HA
-      # round-trip (start request -> RUN_START). The on_start duck is kept as
-      # a fallback for runs HA starts on its own; apply_ducking is idempotent,
-      # so the overlap is a no-op.
-      - mixer_speaker.apply_ducking:
-          id: mix_input_media
-          decibel_reduction: 20
-          duration: 0.0s
-      - lambda: 'id(va_error) = false;'
-      - script.execute: ring_listening  # immediate feedback; HA events refine it
-      - voice_assistant.start:
-          wake_word: !lambda |-
-            return ww;
+      # Ignore start if there is no connection
+      - if:
+          condition:
+            voice_assistant.connected:
+          then:
+            # Duck the music here, on the local wake-word / action-key event — the
+            # earliest possible moment. Ducking only on voice_assistant.on_start
+            # audibly lagged the duck, because on_start fires after the HA
+            # round-trip (start request -> RUN_START). The on_start duck is kept as
+            # a fallback for runs HA starts on its own; apply_ducking is idempotent,
+            # so the overlap is a no-op.
+            - mixer_speaker.apply_ducking:
+                id: mix_input_media
+                decibel_reduction: 20
+                duration: 0.0s
+            - lambda: 'id(va_error) = false;'
+            - script.execute: ring_listening  # immediate feedback; HA events refine it
+            - voice_assistant.start:
+                wake_word: !lambda |-
+                  return ww;
+          else:
+            - logger.log: "Assistant start ignored: no Home Assistant connection"
   - id: wake_detected
     parameters:
       ww: string  # the detected wake word
