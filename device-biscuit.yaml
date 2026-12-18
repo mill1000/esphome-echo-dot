@@ -19,3 +19,11 @@ switch:
     privacy_led_brightness:
       name: Privacy LED Bright
       restore_state: none
+
+# Additional board temperature sensor
+# sensor:
+#   - platform: dot
+#     temperature:
+#       name: Board Temperature
+#       zone: tmp103
+#       disabled_by_default: true

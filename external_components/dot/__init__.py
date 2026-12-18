@@ -10,15 +10,7 @@ from esphome.components.dot import keyframe_effect  # noqa: F401
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_DURATION
 
-# The shared dot.h defines entity subclasses of these core components
-# (DotMuteSwitch : switch_::Switch, DotMuteButton : button::Button,
-# DotAuxSensor / DotPrivacySensor : binary_sensor::BinarySensor), so their
-# headers must resolve whenever ``dot`` is compiled. A device fragment that
-# uses none of those entities would otherwise leave the component unloaded and
-# the matching #include in dot.h unsatisfied -- e.g. donut mutes via a button
-# and has no switch entity, biscuit has no button entity. AUTO_LOAD guarantees
-# all three are always built alongside ``dot``.
-AUTO_LOAD = ["binary_sensor", "button", "switch"]
+AUTO_LOAD = ["binary_sensor", "button", "sensor", "switch"]
 
 dot_ns = cg.esphome_ns.namespace("dot")
 DotComponent = dot_ns.class_("DotComponent", cg.Component)

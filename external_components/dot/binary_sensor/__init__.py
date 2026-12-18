@@ -3,7 +3,11 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_UPDATE_INTERVAL
+from esphome.const import (
+    CONF_UPDATE_INTERVAL,
+    DEVICE_CLASS_PROBLEM,
+    ENTITY_CATEGORY_DIAGNOSTIC,
+)
 
 from .. import DotComponent, dot_ns
 
@@ -11,25 +15,21 @@ DotAuxSensor = dot_ns.class_("DotAuxSensor", binary_sensor.BinarySensor, cg.Comp
 DotPrivacySensor = dot_ns.class_(
     "DotPrivacySensor", binary_sensor.BinarySensor, cg.Component
 )
+ThermalThrottleBinarySensor = dot_ns.class_(
+    "ThermalThrottleBinarySensor", binary_sensor.BinarySensor, cg.PollingComponent
+)
 
 CONF_ACTION = "action"
 CONF_VOLUME_UP = "volume_up"
 CONF_VOLUME_DOWN = "volume_down"
 CONF_AUX = "aux"
 CONF_PRIVACY = "privacy"
+CONF_THERMAL_THROTTLE = "thermal_throttle"
 CONF_DEVICE_ID = "device_id"
 
 
 def _poll_interval(default: str) -> dict:
-    """Configurable poll cadence for a polled entity.
-
-    ``cg.register_component`` emits ``set_update_interval()`` automatically
-    when this key is present, so ``to_code`` needs no explicit wiring.
-
-    A positive period is required (no ``never``): the manual ``loop()`` poll
-    cannot represent a disabled poller, and a zero/negative interval would
-    busy-spin the sysfs read.
-    """
+    """Configurable poll interval. Positive periods only (no 'never')."""
     return {
         cv.Optional(
             CONF_UPDATE_INTERVAL, default=default
@@ -51,20 +51,25 @@ CONFIG_SCHEMA = cv.All(
                 binary_sensor.BinarySensor, icon="mdi:volume-down"
             ),
             cv.Optional(CONF_AUX): binary_sensor.binary_sensor_schema(
-                DotAuxSensor, icon="mdi:cable"
+                DotAuxSensor, icon="mdi:audio-input-stereo-minijack"
             ).extend(_poll_interval("1s")),
-            # Optional: privacy-latch state (hardware mute), polled. The
-            # assistant layer drives the ring indication from it so the ring
-            # tracks the confirmed latch (and lands with the privacy LED).
-            # Internal on biscuit (the Mute switch is the HA-facing control);
-            # the donut fragment exposes a second copy as the HA mute state.
             cv.Optional(CONF_PRIVACY): binary_sensor.binary_sensor_schema(
                 DotPrivacySensor, icon="mdi:microphone-off"
             ).extend(_poll_interval("50ms")),
+            cv.Optional(CONF_THERMAL_THROTTLE): binary_sensor.binary_sensor_schema(
+                ThermalThrottleBinarySensor,
+                device_class=DEVICE_CLASS_PROBLEM,
+                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            ).extend(cv.polling_component_schema("60s")),
         }
     ),
     cv.has_at_least_one_key(
-        CONF_ACTION, CONF_VOLUME_UP, CONF_VOLUME_DOWN, CONF_AUX, CONF_PRIVACY
+        CONF_ACTION,
+        CONF_VOLUME_UP,
+        CONF_VOLUME_DOWN,
+        CONF_AUX,
+        CONF_PRIVACY,
+        CONF_THERMAL_THROTTLE,
     ),
 )
 
@@ -93,3 +98,7 @@ async def to_code(config):
         privacy_var = await binary_sensor.new_binary_sensor(privacy)
         await cg.register_component(privacy_var, privacy)
         cg.add(privacy_var.set_controller(parent))
+
+    if thermal_cfg := config.get(CONF_THERMAL_THROTTLE):
+        throttle = await binary_sensor.new_binary_sensor(thermal_cfg)
+        await cg.register_component(throttle, thermal_cfg)

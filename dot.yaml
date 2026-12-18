@@ -382,6 +382,31 @@ binary_sensor:
             else:
               - script.execute: ring_ready
 
+    # SoC Throttling
+    thermal_throttle:
+      name: Thermal Throttling
+
+sensor:
+  - platform: dot
+    temperature:
+      name: SoC Temperature
+    ambient_light:
+      name: Ambient Light
+    wifi_rssi:
+      name: RSSI
+    wifi_link_speed:
+      name: Link Speed
+      disabled_by_default: true
+    cpu:
+      name: CPU Usage
+      disabled_by_default: true
+    cpu_freq:
+      name: CPU Frequency
+      disabled_by_default: true
+    memory:
+      name: Memory Usage
+      disabled_by_default: true
+
 # Mic & speaker using the OEM audio pipeline
 microphone:
   - platform: dot

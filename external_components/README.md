@@ -14,7 +14,7 @@ each with `__init__.py` and its C++ sources.
 | `speaker_source/` | override | Stock `speaker_source` drives the speaker through a FreeRTOS command queue + `vTaskDelay`. |
 | `micro_wake_word/` | override | Stock `micro_wake_word` is ESP-IDF-bound (TFLM inference, FreeRTOS task, esp-nn). Host port runs on-device wake-word detection against the pinned `host_compat` libraries. |
 | `pryon/` | new | OEM Pryon wake engine: `dlopen`s the device's `libpryon.so` (never bundled) to run the OEM "Alexa" keyword spotter as an HA-selectable second wake engine alongside `micro_wake_word`. The Pryon C ABI was recovered by reverse engineering. |
-| `dot/` | new | The shared device core: `DotComponent`, the OEM audio pipeline (`dot_audio`), the addressable LED ring and its `keyframe` light effect, and the `light` / `switch` / `binary_sensor` / `microphone` / `speaker` / `button` platforms shared by both models. |
+| `dot/` | new | The shared device core: `DotComponent`, the OEM audio pipeline (`dot_audio`), the addressable LED ring and its `keyframe` light effect, and the `light` / `switch` / `binary_sensor` / `sensor` / `microphone` / `speaker` / `button` platforms shared by both models. |
 | `biscuit/` | new | The Gen 2 device layer over the shared core: privacy latch, mic-mute switch, privacy-LED brightness, action/volume keys, HW volume and the 3.5 mm jack. |
 | `donut/` | new | The Gen 3 device layer over the shared core: engage-only privacy latch, software mute via LIPC (`muteState` / `AllowMic`) exposed as a `Mute` button + `Muted` sensor, and the OEM audio pipeline. |
 | `bionic_compat/` | new | Bionic compatibility shim providing `pthread_getname_np`. |

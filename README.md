@@ -14,6 +14,7 @@ It does not attempt feature parity to the OEM firmware.
 * Addressable RGB LED Ring. Use existing ESPHome animations or write your own in YAML.
 * Sendspin media player
 * Device controls exposed as native ESPHome entities. Buttons as `binary_sensor`, mute as a `switch` or `button`, volume on the `media_player`.
+* System sensors entities: Wi-Fi RSSI and link speed, CPU usage and frequency, memory, temperature, ambient light and thermal-throttle indication.
 * Discoverable on the LAN by name via mDNS.
 
 ## Install on your device
@@ -155,6 +156,12 @@ discoverable by name (`echo-dot-<mac>._esphomelib._tcp`, `echo-dot-<mac>.local`)
 add-by-IP; the device hostname (kernel + DHCP option 12) carries the same
 name from a single source (`/system/bin/dot/hostname`); verified on the
 unit (LAN-side browsing); gate pending on user approval — `docs/M9.md`.
+- M12 (system health sensors) implemented — eight host-system diagnostic entities
+under the `dot` component (Wi-Fi RSSI + link speed, CPU usage + frequency,
+memory, SoC temperature, ambient light, thermal-throttle binary sensor); an
+optional board-temperature entity is commented out in `device-biscuit.yaml`
+(donut has no tmp103 zone); every source verified live on both units, build
+deployed and verified on donut; gate passed — `docs/M12.md`.
 - M14 (multi-device support: shared `dot` base + Echo Dot Gen 3 `donut`)
 complete — both devices build from one `dot.yaml` (device fragment via
 `packages:`), the shared ESPHome core lives in `external_components/dot/`,
