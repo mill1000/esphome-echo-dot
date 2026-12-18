@@ -783,8 +783,8 @@ script:
             return;
           }
 
-          // Disable internal ring so no effect is displayed
-          id(va_leds).make_call().set_state(false).perform();
+          // Disable the internal ring and stop its effect
+          id(va_leds).make_call().set_state(false).set_effect(0u).perform();
 
           // Reset back to user facing setting
           if (id(led_ring).current_values.is_on())
@@ -863,9 +863,9 @@ script:
           // Get current effect
           const std::string cur = id(va_leds).get_effect_name().str();
 
-          // Save existing effect as long as its not the volume effect
+          // Save existing effect only while the ring is actually on
           if (cur != "Volume") {
-            id(ring_prev_effect) = cur;
+            id(ring_prev_effect) = id(va_leds).remote_values.is_on() ? cur : std::string();
           }
 
       # Display the volume effect for a while
