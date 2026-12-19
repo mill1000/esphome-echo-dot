@@ -18,6 +18,28 @@ static const char *const TAG = "audio_ffmpeg";
 static constexpr size_t READ_BUF_SIZE = 4096;
 static constexpr uint32_t WRITE_TIMEOUT_MS = 250;
 
+void GainNumber::setup() {
+  float value;
+  if (this->restore_value_) {
+    this->pref_ = this->make_entity_preference<float>();
+    if (!this->pref_.load(&value)) {
+      value = !std::isnan(this->initial_value_) ? this->initial_value_ : this->traits.get_min_value();
+    }
+  } else {
+    value = !std::isnan(this->initial_value_) ? this->initial_value_ : this->traits.get_min_value();
+  }
+  this->publish_state(value);
+}
+
+void GainNumber::control(float value) {
+  this->publish_state(value);
+  if (this->restore_value_) {
+    this->pref_.save(&value);
+  }
+}
+
+void GainNumber::dump_config() { LOG_NUMBER("", "Gain", this); }
+
 void AudioFFmpegMediaSource::setup() {
   this->stream_info_ = audio::AudioStreamInfo(16, this->num_channels_, this->sample_rate_);
   if (access(this->ffmpeg_path_.c_str(), X_OK) != 0) {
@@ -30,6 +52,7 @@ void AudioFFmpegMediaSource::dump_config() {
   ESP_LOGCONFIG(TAG, "Audio HTTP Media Source (ffmpeg):");
   ESP_LOGCONFIG(TAG, "  ffmpeg: %s", this->ffmpeg_path_.c_str());
   ESP_LOGCONFIG(TAG, "  Output: %u Hz, %u ch, s16 (pcm_s16le)", this->sample_rate_, this->num_channels_);
+  ESP_LOGCONFIG(TAG, "  Gain: %.1f dB", static_cast<double>(this->get_gain_db()));
 }
 
 bool AudioFFmpegMediaSource::can_handle(const std::string &uri) const {
@@ -64,6 +87,10 @@ bool AudioFFmpegMediaSource::play_uri(const std::string &uri) {
     ESP_LOGE(TAG, "pipe failed: %s", strerror(errno));
     return false;
   }
+
+  // Add gain filter
+  const std::string gain_filter = std::string("volume=") + std::to_string(this->get_gain_db()) + "dB";
+
   // Build the argv from stable storage (the strings must outlive the spawn).
   this->arg_storage_ = {
       this->ffmpeg_path_,
@@ -78,6 +105,8 @@ bool AudioFFmpegMediaSource::play_uri(const std::string &uri) {
       "pcm_s16le",
       "-ar",
       std::to_string(this->sample_rate_),
+      "-af",
+      gain_filter,
       "-ac",
       std::to_string(this->num_channels_),
       "pipe:1",
