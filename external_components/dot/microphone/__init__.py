@@ -6,7 +6,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
-from .. import DotAudioComponent, dot_ns
+from .. import DotAudioComponent, DotComponent, dot_ns
 
 CODEOWNERS = []
 DOMAIN = "dot"
@@ -35,6 +35,10 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(DotAudioMic),
             # Optional: auto-resolves the single DotAudioComponent (dot.audio).
             cv.GenerateID("dot_audio_id"): cv.use_id(DotAudioComponent),
+            # Optional: auto-resolves the single device controller (biscuit /
+            # donut). Lets the capture thread pause while the mic is gated so a
+            # muted device's wake engine idles instead of processing silence.
+            cv.GenerateID("dot_device_id"): cv.use_id(DotComponent),
         }
     ),
     _set_limits,
@@ -46,4 +50,6 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     parent = await cg.get_variable(config["dot_audio_id"])
     cg.add(var.set_parent(parent))
+    device = await cg.get_variable(config["dot_device_id"])
+    cg.add(var.set_controller(device))
     await microphone.register_microphone(var, config)

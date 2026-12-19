@@ -22,6 +22,8 @@
 
 namespace esphome::dot {
 
+class DotComponent;
+
 static const char *const AUDIO_TAG = "oem_audio";
 
 /// The OEM mixer client API lives in this system library (already loaded by the
@@ -123,6 +125,13 @@ class DotAudioComponent final : public Component {
   bool capture_open(bool force = false);
   /// Drop one reference; the underlying stream is only closed with the last one.
   void capture_close();
+  /// Mark the live handle stale without closing it, so the next
+  /// capture_open(true) replaces it via the reopen path instead of taking the
+  /// healthy-stream fast path. Used when an external event is known to have
+  /// torn the stream down (the mic gate does) but no failed read has revealed
+  /// it yet — keeps a resume from burning reads (and the dead-stream warning)
+  /// on a handle the mixer already discarded.
+  void capture_invalidate();
   bool capture_is_open();
   /// Blocking read of one filled block. Returns bytes read (0 on timeout/stop).
   size_t capture_read(uint8_t *buf, size_t max_len);
@@ -178,6 +187,12 @@ class DotAudioComponent final : public Component {
 class DotAudioMic final : public microphone::Microphone, public Component {
  public:
   void set_parent(DotAudioComponent *parent) { this->parent_ = parent; }
+  /// Optional mic-gate query target (the device controller, wired by the
+  /// platform). When set and its ``mic_muted()`` is true, the capture thread
+  /// stops reading and publishing so the downstream wake engine starves and
+  /// idles instead of burning ~35% of a core processing silence while the mic
+  /// is gated (measured; see PROFILE.md). Null = never pause.
+  void set_controller(DotComponent *c) { this->controller_ = c; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
   void start() override;
@@ -187,6 +202,7 @@ class DotAudioMic final : public microphone::Microphone, public Component {
   void capture_thread_main();
 
   DotAudioComponent *parent_{nullptr};
+  DotComponent *controller_{nullptr};
   std::thread capture_thread_;
   std::atomic<bool> running_{false};
   std::atomic<bool> stopping_{false};

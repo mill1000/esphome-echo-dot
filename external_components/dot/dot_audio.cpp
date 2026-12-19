@@ -1,6 +1,7 @@
 #include "dot_audio.h"
 
 #include "common.h"
+#include "dot.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -200,6 +201,12 @@ void DotAudioComponent::capture_close() {
   ESP_LOGI(AUDIO_TAG, "capture '%s' closed", this->capture_stream_.c_str());
 }
 
+void DotAudioComponent::capture_invalidate() {
+  std::lock_guard<std::mutex> lock(this->capture_mu_);
+  // See the header: force the next capture_open(true) down the reopen path.
+  this->capture_fail_count_ = CAPTURE_FAIL_THRESHOLD;
+}
+
 bool DotAudioComponent::capture_is_open() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   return this->rec_handle_ != nullptr;
@@ -353,7 +360,29 @@ void DotAudioMic::capture_thread_main() {
   // One mixer block for micAsr is 800 samples (50 ms); size the read buffer to it.
   const size_t block = info.frames_to_bytes(800);
   std::vector<uint8_t> buf(block, 0);
+  bool paused = false;
   while (this->running_ && !this->stopping_) {
+    // Mic gated (privacy latch or audiod capture gate): stop reading so the
+    // wake engine downstream starves and idles instead of running KWS on
+    // silence at full CPU (measured ~35% of a core; see PROFILE.md). Gating
+    // usually tears the stream down, so on resume invalidate the stale handle
+    // and force a fresh open (rate-limited internally; failed reads after a
+    // missed window are the backstop).
+    if (this->controller_ != nullptr && this->controller_->mic_muted()) {
+      if (!paused) {
+        paused = true;
+        ESP_LOGI(AUDIO_TAG, "mic gated — capture paused (wake engine idle)");
+      }
+      while (this->running_ && !this->stopping_ && this->controller_->mic_muted())
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      if (!this->running_ || this->stopping_)
+        break;
+      this->parent_->capture_invalidate();
+      this->parent_->capture_open(true);
+      ESP_LOGI(AUDIO_TAG, "mic ungated — capture resumed");
+      paused = false;
+      continue;
+    }
     size_t n = this->parent_->capture_read(buf.data(), buf.size());
     if (n == 0) {
       if (this->stopping_)
