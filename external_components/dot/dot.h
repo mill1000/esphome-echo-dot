@@ -63,6 +63,12 @@ inline constexpr int INPUT_KEY_VOLUMEDOWN = 114;  // 0x72
 /// kernel's sysfs ``frame`` file in one shot.
 static const int RING_SEGMENTS = 12;
 
+/// Cap on ring frames queued for the async writer (see ring_thread_). Each
+/// frame is one I2C transaction; the queue is bounded so a stalled bus cannot
+/// grow memory without limit — on overflow the oldest frame is dropped
+/// (latest-wins: an animation only cares about the newest state).
+static const int RING_QUEUE_MAX = 16;
+
 /// Central shared device controller. Subclassed per device; see the file
 /// header for the division of responsibility.
 class DotComponent : public Component {
@@ -88,9 +94,14 @@ class DotComponent : public Component {
   void dump_config() override;
 
   // --- LED ring ---
-  /// Write one whole-ring frame (72 hex chars, no newline) to the sysfs frame
-  /// file. The fd is owned here; the ring light calls this and never touches
-  /// the fd or the path itself.
+  /// Queue one whole-ring frame (72 hex chars, no newline) for the async ring
+  /// writer (``ring_thread_``). The write itself is a synchronous I2C
+  /// transaction to the IS31FL3236 — at animation frame rates that stalled the
+  /// main loop for ~43% of wall time (measured; see PROFILE.md) — so frames
+  /// are handed off here and ``write_state()`` never blocks the ESPHome loop.
+  /// The fd is owned here; the ring light calls this and never touches the fd
+  /// or the path itself. Returns false only when the ring is unusable (bad fd
+  /// / malformed frame); true means "accepted", not "written".
   bool ring_write_hex(const char *hex72);
 
   // --- state queries ---
@@ -205,6 +216,21 @@ class DotComponent : public Component {
   std::mutex lipc_mutex_;
   std::condition_variable lipc_cv_;
   std::deque<std::string> lipc_queue_;
+
+  // --- async LED-ring writer ---
+  // Each ring frame is one blocking write() to the IS31FL3236's sysfs node —
+  // an I2C transaction (tens of ms under contention; the main loop was
+  // measured spending ~43% of wall time inside it while an animation ran).
+  // Frames are queued by ring_write_hex() and drained here off the main loop,
+  // mirroring the LIPC worker above. Bounded queue, oldest dropped on overflow
+  // (latest-wins); a failed write is logged once per failure episode.
+  void ring_worker_main();
+  std::thread ring_thread_;
+  std::atomic<bool> ring_stop_{false};
+  std::mutex ring_mu_;
+  std::condition_variable ring_cv_;
+  std::deque<std::string> ring_queue_;
+  bool ring_write_error_logged_{false};
 
   // --- latch / volume / allow-mic state ---
   bool latch_correct_pending_{false};

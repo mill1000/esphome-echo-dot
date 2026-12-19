@@ -40,6 +40,11 @@ void DotComponent::setup() {
   // the queued write has a consumer from the first tick.
   this->lipc_thread_ = std::thread(&DotComponent::lipc_worker_main, this);
 
+  // LED-ring writer: drains ring_queue_ into the IS31FL3236 sysfs node off
+  // the main loop (see ring_write_hex). The fd is already open above; frames
+  // queued before the thread starts are simply drained once it runs.
+  this->ring_thread_ = std::thread(&DotComponent::ring_worker_main, this);
+
   // Track the latch from its physical state at boot; subsequent presses
   // toggle it (latch_toggled). Reconcile the audiod capture gate with the
   // latch — the daemon is the sole AllowMic writer (OEM services are
@@ -129,7 +134,37 @@ bool DotComponent::ring_write_hex(const char *hex72) {
     return false;
   char buf[RING_SEGMENTS * 6 + 2];
   int n = snprintf(buf, sizeof(buf), "%s\n", hex72);
-  return (ssize_t) write(this->ring_fd_, buf, (size_t) n) == n;
+  {
+    std::lock_guard<std::mutex> lock(this->ring_mu_);
+    if (static_cast<int>(this->ring_queue_.size()) >= RING_QUEUE_MAX)
+      this->ring_queue_.pop_front();  // writer falling behind: latest wins
+    this->ring_queue_.emplace_back(buf, static_cast<size_t>(n));
+  }
+  this->ring_cv_.notify_one();
+  return true;
+}
+
+void DotComponent::ring_worker_main() {
+  while (true) {
+    std::string frame;
+    {
+      std::unique_lock<std::mutex> lock(this->ring_mu_);
+      this->ring_cv_.wait(lock, [this] { return !this->ring_queue_.empty() || this->ring_stop_; });
+      if (this->ring_stop_ && this->ring_queue_.empty())
+        break;
+      frame = std::move(this->ring_queue_.front());
+      this->ring_queue_.pop_front();
+    }
+    const ssize_t rc = write(this->ring_fd_, frame.data(), frame.size());
+    if (rc != static_cast<ssize_t>(frame.size())) {
+      if (!this->ring_write_error_logged_) {
+        this->ring_write_error_logged_ = true;
+        ESP_LOGW(TAG, "ring frame write failed: %s", strerror(errno));
+      }
+    } else {
+      this->ring_write_error_logged_ = false;
+    }
+  }
 }
 
 void DotComponent::latch_toggled() {
