@@ -15,10 +15,9 @@ from esphome.components import microphone
 from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 
-# Host port: CONF_FRAMEWORK / CONF_TASK_STACK_IN_PSRAM / PLATFORM_ESP32 are ESP32-only
+# Host port: CONF_TASK_STACK_IN_PSRAM is ESP32-only
 from esphome.const import (
     CONF_FILE,
-    # CONF_FRAMEWORK,
     CONF_ID,
     CONF_INTERNAL,
     CONF_MICROPHONE,
@@ -32,13 +31,10 @@ from esphome.const import (
     CONF_TYPE,
     CONF_URL,
     CONF_USERNAME,
-    # PLATFORM_ESP32,
     TYPE_GIT,
     TYPE_LOCAL,
 )
 from esphome.core import CORE, HexInt
-
-# import esphome.final_validate as fv  # Host port: ESP32 sdkconfig access
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -433,10 +429,7 @@ def _download_http_models(config: ConfigType) -> ConfigType:
 #         ],
 #         msg_prefix="micro_wake_word task_core: 1",
 #     )(config)
-#     sdkconfig = fv.full_config.get()[PLATFORM_ESP32][CONF_FRAMEWORK][
-#         esp32.CONF_SDKCONFIG_OPTIONS
-#     ]
-#     if sdkconfig.get("CONFIG_FREERTOS_UNICORE") == "y":
+#     if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
 #         raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
 #     return config
 
@@ -589,9 +582,9 @@ async def to_code(config):
     #     psram.request_external_task_stack()
 
     # Host port
-    # esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.3.3~1")
+    # esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.1")
     # # Pin esp-nn for stable future builds (esp-tflite-micro depends on esp-nn)
-    # esp32.add_idf_component(name="espressif/esp-nn", ref="1.1.2")
+    # esp32.add_idf_component(name="espressif/esp-nn", ref="1.5.0")
     #
     # esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
     cg.add_build_flag("-DTF_LITE_STATIC_MEMORY")

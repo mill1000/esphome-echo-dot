@@ -1,10 +1,10 @@
 {
   "name": "sendspin-cpp",
-  "version": "1.0.0",
+  "version": "0.10.0",
   "build": {
     "srcDir": "../../deps/sendspin-cpp/src",
     "includeDir": "../../deps/sendspin-cpp/include",
-    "srcFilter": "+<*> -<esp/*> -<metadata_role.cpp> -<color_role.cpp> -<artwork_role.cpp> -<visualizer_role.cpp> -<source_role.cpp> -<source_task.cpp> -<source_encoder_opus.cpp>",
+    "srcFilter": "+<*> -<esp/*> -<metadata_role.cpp> -<color_role.cpp> -<artwork_role.cpp> -<visualizer_role.cpp> -<source_role.cpp> -<source_task.cpp> -<source_encoder_opus.cpp> -<source_encoder_flac.cpp> -<message_trace.cpp>",
     "flags": [
       "-DSENDSPIN_ENABLE_PLAYER=1",
       "-DSENDSPIN_ENABLE_CONTROLLER=1",
