@@ -1,0 +1,53 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Install pinned ruff
+        run: pip install "$(grep '^ruff==' tools-requirements.txt)"
+      - name: ruff check
+        run: ruff check .
+      - name: ruff format
+        run: ruff format --check --diff .
+
+  yamllint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Install pinned yamllint
+        run: pip install "$(grep '^yamllint==' tools-requirements.txt)"
+      - name: yamllint
+        run: |
+          # Same rules and file set as scripts/format.sh.
+          yamllint -d "{extends: default, rules: {line-length: disable, truthy: disable, document-start: disable}}" \
+            dot.yaml manifest.yaml device-*.yaml $(find ./devices -type f -name '*.yaml' 2>/dev/null)
+
+  clang-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Install pinned clang-format
+        run: pip install "$(grep '^clang-format==' tools-requirements.txt)"
+      - name: clang-format
+        run: |
+          # Same file set and vendored-deps exclusion as scripts/format.sh.
+          cc_files="$(find ./external_components -path './external_components/host_compat/deps' -prune -o -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.h' -o -name '*.hpp' \) -print 2>/dev/null || true)"
+          clang-format --dry-run -Werror $cc_files
