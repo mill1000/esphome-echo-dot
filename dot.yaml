@@ -592,6 +592,9 @@ media_source:
   - platform: audio_ffmpeg
     id: media_source_announce
     ffmpeg_path: ${ffmpeg_path}
+    gain_number:
+      name: "Announcement Gain"
+      initial_value: 6
 
 media_player:
   - platform: speaker_source

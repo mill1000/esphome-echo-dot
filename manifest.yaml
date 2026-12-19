@@ -67,6 +67,7 @@ ffmpeg:
           - --enable-filter=aresample
           - --enable-filter=pan
           - --enable-filter=aconvert
+          - --enable-filter=volume
           - --enable-protocol=file
           - --enable-protocol=http
           - --enable-protocol=pipe
