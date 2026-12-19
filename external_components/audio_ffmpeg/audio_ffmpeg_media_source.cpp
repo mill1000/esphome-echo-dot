@@ -87,10 +87,10 @@ bool AudioFFmpegMediaSource::play_uri(const std::string &uri) {
     ESP_LOGE(TAG, "pipe failed: %s", strerror(errno));
     return false;
   }
-  
+
   // Add gain filter
   const std::string gain_filter = std::string("volume=") + std::to_string(this->get_gain_db()) + "dB";
-  
+
   // Build the argv from stable storage (the strings must outlive the spawn).
   this->arg_storage_ = {
       this->ffmpeg_path_,
