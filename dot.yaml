@@ -774,6 +774,9 @@ script:
   - id: ring_idle
     then:
       - lambda: !lambda |-
+          // Clear any saved effect from ring_show_volume
+          id(ring_prev_effect).clear();
+
           // Show error animation if VA error or no API connection
           if (id(va_error) || voice_assistant::global_voice_assistant->get_api_connection() == nullptr) {
             id(ring_error).execute();
@@ -882,10 +885,13 @@ script:
           if (id(va_leds).get_effect_name().str() != "Volume")
             return;
 
-          // If a previous effect was active, restore it
-          if (!id(ring_prev_effect).empty()) {
+          // Restore saved effect
+          const std::string prev = id(ring_prev_effect);
+          id(ring_prev_effect).clear();
+
+          if (!prev.empty()) {
             auto call = id(va_leds).turn_on();
-            call.set_effect(id(ring_prev_effect));
+            call.set_effect(prev);
             call.perform();
           } else {
             id(ring_idle).execute();
