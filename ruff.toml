@@ -1,12 +1,12 @@
 # Ruff rules for this repo.
 #
 # The lint rule set below is ESPHome's own, verbatim from
-# esphome/esphome@2026.11.2 pyproject.toml [tool.ruff] (the same version the
+# esphome/esphome@2026.12.1 pyproject.toml [tool.ruff] (the same version the
 # build uses — see tools-requirements.txt). Adjusted for this repo:
 #   - `exclude` adds this repo's generated/checkout directories
 #   - the esphome-package per-file-ignores and known-first-party entry are
 #     dropped (there is no esphome package here)
-# Enforced by scripts/format (ruff v0.17.3, the version ESPHome's CI pins).
+# Enforced by scripts/format (ruff v0.17.6, the version ESPHome's CI pins).
 
 required-version = ">=0.5.0"
 target-version = "py312"

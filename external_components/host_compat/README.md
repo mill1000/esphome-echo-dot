@@ -13,14 +13,14 @@ added to the build and available for linking.
 
   | submodule | pinned ref |
   |---|---|
-  | `deps/ArduinoJson` | v7.4.1 |
+  | `deps/ArduinoJson` | v7.4.3 |
   | `deps/IXWebSocket` | v12.0.1 |
-  | `deps/micro-flac` | v0.1.1 (nested: `lib/micro-ogg-demuxer`) |
+  | `deps/micro-flac` | v0.3.1 (nested: `lib/micro-ogg-demuxer`) |
   | `deps/noise-c` | v0.1.31 |
-  | `deps/sendspin-cpp` | v0.9.3 |
+  | `deps/sendspin-cpp` | v0.10.0 |
   | `deps/esp-audio-libs` | v4.1.0 |
   | `deps/esp-micro-speech-features` | v1.2.3 |
-  | `deps/esp-tflite-micro` | v1.3.3.1 |
+  | `deps/esp-tflite-micro` | v1.4.1 |
 
 - **`lib/<name>/`** — a thin wrapper per library: a `library.json`
   whose `srcDir`/`includeDir`/`flags` point back into `deps/` by relative path

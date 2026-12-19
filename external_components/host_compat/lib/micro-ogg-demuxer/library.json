@@ -1,6 +1,6 @@
 {
   "name": "micro-ogg-demuxer",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "build": {
     "srcDir": "../../deps/micro-flac/lib/micro-ogg-demuxer/src",
     "includeDir": "../../deps/micro-flac/lib/micro-ogg-demuxer/include"

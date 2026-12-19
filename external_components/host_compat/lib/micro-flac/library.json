@@ -1,6 +1,6 @@
 {
   "name": "micro-flac",
-  "version": "1.0.0",
+  "version": "0.3.1",
   "build": {
     "srcDir": "../../deps/micro-flac/src",
     "includeDir": "../../deps/micro-flac/include",

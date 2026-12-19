@@ -1,6 +1,6 @@
 {
   "name": "noise-c",
-  "version": "1.0.0",
+  "version": "0.1.31",
   "build": {
     "srcDir": "../../deps/noise-c/src",
     "includeDir": "../../deps/noise-c/include",
