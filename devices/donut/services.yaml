@@ -26,6 +26,8 @@ remove:
   - /system/etc/init/init.inputmgrd.rc
   - /system/etc/init/init.ace.messaging.rc
   - /system/etc/init/init.ace.otad.rc
+  - /system/etc/init/init.fmonitor.rc
+  - /system/etc/init/init.inloc_service.rc
   - /system/etc/init/init.neo-service-coordinator.rc
   - /system/etc/init/init.neo-init.rc
   - /system/etc/init/init.localautomationexecution.rc
@@ -138,6 +140,8 @@ services:
     - quantum
     - healthcheck
     - cmbd
+    - fmonitor
+    - inloc_service
 
   expected:
     - adbd
