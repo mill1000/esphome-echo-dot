@@ -789,8 +789,8 @@ script:
             return;
           }
 
-          // Disable the internal ring and stop its effect
-          id(va_leds).make_call().set_state(false).set_effect(0u).perform();
+          // Disable the internal ring
+          id(va_leds).make_call().set_state(false).perform();
 
           // Reset back to user facing setting
           if (id(led_ring).current_values.is_on())
