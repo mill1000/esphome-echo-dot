@@ -59,7 +59,8 @@ void WifiRssiSensor::dump_config() {
 
 void WifiRssiSensor::update() {
   int rssi = 0;
-  if (wpa_signal_get_int(this->interface_, "RSSI", &rssi)) {
+  // wpa_cli reports RSSI=-9999 until associated, so exclude impossible RSSI
+  if (wpa_signal_get_int(this->interface_, "RSSI", &rssi) && rssi >= -200 && rssi <= 0) {
     this->publish_state(rssi);
     this->failure_logged_ = false;
   } else if (!this->failure_logged_) {
