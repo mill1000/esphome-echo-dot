@@ -43,7 +43,7 @@ async def to_code(config):
     rhs = BiscuitComponent.new()
     var = cg.Pvariable(config[CONF_ID], rhs)
     await cg.register_component(var, config)
-    cg.add(var.set_frame_path(config[CONF_FRAME_PATH]))
+    cg.add(var.set_ring_frame_path(config[CONF_FRAME_PATH]))
 
     # The OEM audio pipeline: declared in the `audio:` block, constructed here,
     # and consumed by the mic / speaker platforms (auto-resolved by type).

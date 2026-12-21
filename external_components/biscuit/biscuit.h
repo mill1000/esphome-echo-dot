@@ -41,44 +41,28 @@ static const char *const PRIVACY_DISABLE_PATH = "/sys/devices/soc/10010000.keypa
 // Privacy LED intensity control. Write 0 for full, 1 for dim
 static const char *const PRIVACY_LED_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/privacy_brightness";
 
-// Gen-2 momentary-key codes not shared by the base (the latch / volume codes
-// are the common INPUT_KEY_* values in esphome/components/dot/dot.h).
-/// Action button: mtk-kpd reports it as KEY_HELP (100) ...
-static const int INPUT_KEY_ACTION = 100;  // 0x64
-/// ... but the mtk-kpd driver registers the action button with a
-/// per-boot-varying keymap, so 138 (0x8a) is also observed. Accept both.
-static const int INPUT_KEY_ACTION_ALT = 138;  // 0x8a
+// Additional input event code for action button
+static const int INPUT_KEY_ACTION_ALT = 100;  // 0x64
 
-/// evdev device names as exposed by the MTK kernel. Slot 0 (the keypad)
-/// carries the latch + action keys; slot 1 (gpio-keys) carries volume.
+// evdev device names
+// Slot 0 (the keypad) has privacy state + action key
+// Slot 1 (gpio-keys) carries volume
 static const char *const INPUT_NAME_KEYPAD = "mtk-kpd";
 static const char *const INPUT_NAME_GPIO_KEYS = "keys";
 
 class BiscuitComponent final : public DotComponent {
  public:
-  /// Points the base's privacy-latch controls at the Gen-2 amz_privacy sysfs
-  /// files. Runs before DotComponent::setup() (ESPHome constructs every
-  /// component before App.setup() walks them), so the base's boot latch read
-  /// and ring open see the right paths.
   BiscuitComponent();
 
   const char *device_name() const override { return "Biscuit (Echo Dot Gen 2)"; }
 
-  /// mtk-kpd (latch + action) then the "keys" gpio-keys device (volume).
   std::vector<std::string> input_device_names() const override;
 
   bool set_mute(bool enable) override;
 
-  /// Decode one EV_KEY event (the base already filtered to EV_KEY) into a
-  /// level transition on the shared pending queue. ``which`` indexes
-  /// input_device_names(): 0 = keypad, 1 = gpio-keys. OS autorepeat (value 2)
-  /// is dropped on purpose — a held key is one ON period, which is what
-  /// ESPHome's press/release/click/multi-click triggers match against.
   void handle_key(int which, uint16_t code, uint32_t value) override;
 
  protected:
-  // Momentary-key level tracking (touched only on the evdev thread, so no
-  // lock is needed here; the pending queue itself is locked by the base).
   bool lvl_action_{false};
   bool lvl_volup_{false};
   bool lvl_voldown_{false};

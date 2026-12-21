@@ -43,49 +43,31 @@ static const char *const PRIVACY_ENABLE_PATH = "/sys/bus/platform/devices/gpio-p
 
 // No software path to disable privacy and no privacy LED brightness
 
-/// acebuttond LIPC service + property carrying the mic-mute state.
+// acebuttond LIPC service & property for the mic-mute state.
 static const char *const BUTTOND_SERVICE = "com.doppler.buttond";
 static const char *const BUTTOND_MUTE_PROP = "muteState";
-/// muteState values (observed on the live unit): 8 = mic enabled / unmuted,
-/// 9 = mic disabled / muted.
 static const int MUTE_STATE_UNMUTED = 8;
 static const int MUTE_STATE_MUTED = 9;
 
-/// Action button key code (gpio-keys button@2, device-tree linux,code 0x8a).
-/// The volume codes are the shared INPUT_KEY_VOLUMEUP / INPUT_KEY_VOLUMEDOWN
-/// in esphome/components/dot/dot.h; only the action code is Gen-3-local.
-static const int INPUT_KEY_ACTION = 138;  // 0x8a
-
-/// evdev device names, in epoll slot order. Slot 0 is the privacy / mute
-/// latch (gpio-privacy, KEY_MUTE); slot 1 is gpio-keys (volume + action).
+// evdev device names
+// Slot 0 has the privacy state & mute button
+// Slot 1 has volume + action
 static const char *const INPUT_NAME_PRIVACY = "gpio-privacy";
 static const char *const INPUT_NAME_GPIO_KEYS = "gpio-keys";
 
 class DonutComponent final : public DotComponent {
  public:
-  /// Points the base's privacy-latch read at the Gen-3 gpio-privacy state
-  /// file. Runs before DotComponent::setup() (ESPHome constructs every
-  /// component before App.setup() walks them).
   DonutComponent();
 
   const char *device_name() const override { return "Donut (Echo Dot Gen 3)"; }
 
-  /// gpio-privacy (latch) then gpio-keys (volume + action).
   std::vector<std::string> input_device_names() const override;
 
   bool set_mute(bool enable) override;
 
-  /// Decode one EV_KEY event (the base already filtered to EV_KEY) into a
-  /// level transition on the shared pending queue. ``which`` indexes
-  /// input_device_names(): 0 = gpio-privacy (latch), 1 = gpio-keys (volume +
-  /// action). OS autorepeat (value 2) is dropped on purpose — a held key is
-  /// one ON period, which is what ESPHome's press/release/click/multi-click
-  /// triggers match against.
   void handle_key(int which, uint16_t code, uint32_t value) override;
 
  protected:
-  // Momentary-key level tracking (touched only on the evdev thread, so no
-  // lock is needed here; the pending queue itself is locked by the base).
   bool lvl_action_{false};
   bool lvl_volup_{false};
   bool lvl_voldown_{false};

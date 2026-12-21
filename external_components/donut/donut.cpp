@@ -10,6 +10,7 @@ namespace esphome::donut {
 using esphome::dot::INPUT_KEY_MUTE;
 using esphome::dot::INPUT_KEY_VOLUMEDOWN;
 using esphome::dot::INPUT_KEY_VOLUMEUP;
+using esphome::dot::INPUT_KEY_ACTION;
 
 static const char *const TAG = "donut";
 

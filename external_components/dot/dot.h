@@ -48,29 +48,22 @@ class DotMuteButton;
 class DotMuteSwitch;
 class DotPrivacyLedBrightnessSwitch;
 
-/// 3.5 mm jack detection — identical driver path on every Echo Dot.
+// Sysfs path for 3.5 mm aux jack detection
 inline constexpr const char *const ACCDET_PATH = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged";
 
-/// Linux input event codes (not in NDK headers; values from
-/// linux/input-event-codes.h). Shared by the device layers' key decoders.
+// Linux input event codes
 inline constexpr int INPUT_EV_KEY = 1;            // 0x01 EV_KEY (event type)
-inline constexpr int INPUT_KEY_MUTE = 113;        // 0x71 KEY_MUTE mic-mute latch
-inline constexpr int INPUT_KEY_VOLUMEUP = 115;    // 0x73
+inline constexpr int INPUT_KEY_MUTE = 113;        // 0x71
 inline constexpr int INPUT_KEY_VOLUMEDOWN = 114;  // 0x72
+inline constexpr int INPUT_KEY_VOLUMEUP = 115;    // 0x73
+inline constexpr int INPUT_KEY_ACTION = 138;      // 0x8A
 
-/// LED ring (IS31FL3236) geometry, shared by every Echo Dot: a frame is
-/// 12 segments x 6 hex chars (#RRGGBB) + newline = 73 bytes, written to the
-/// kernel's sysfs ``frame`` file in one shot.
+// 12 segment RGB LED ring
+// Driven by a IS31FL3236 controlled via sysfs
 static const int RING_SEGMENTS = 12;
-
-/// Cap on ring frames queued for the async writer (see ring_thread_). Each
-/// frame is one I2C transaction; the queue is bounded so a stalled bus cannot
-/// grow memory without limit — on overflow the oldest frame is dropped
-/// (latest-wins: an animation only cares about the newest state).
 static const int RING_QUEUE_MAX = 16;
 
-/// Central shared device controller. Subclassed per device; see the file
-/// header for the division of responsibility.
+// Base Echo Dot component, device-specific behaviors are implemented in their own classes
 class DotComponent : public Component {
  public:
   // --- entity wiring (called from the generic `platform: dot` schemas) ---
@@ -80,11 +73,6 @@ class DotComponent : public Component {
   void set_volume_up_key(binary_sensor::BinarySensor *s) { this->volume_up_key_ = s; }
   void set_volume_down_key(binary_sensor::BinarySensor *s) { this->volume_down_key_ = s; }
 
-  /// Ring frame file path — the one per-device fact the YAML supplies (the
-  /// "I²C address" of the IS31FL3236). Set from the device component's
-  /// ``frame_path`` config key.
-  void set_frame_path(const std::string &p) { this->frame_path_ = p; }
-
   /// Human-readable device identity for logs / dump_config (subclass supplies).
   virtual const char *device_name() const { return "Echo Dot device"; }
 
@@ -93,33 +81,21 @@ class DotComponent : public Component {
   void loop() override;
   void dump_config() override;
 
-  // --- LED ring ---
-  /// Queue one whole-ring frame (72 hex chars, no newline) for the async ring
-  /// writer (``ring_thread_``). The write itself is a synchronous I2C
-  /// transaction to the IS31FL3236 — at animation frame rates that stalled the
-  /// main loop for ~43% of wall time (measured; see PROFILE.md) — so frames
-  /// are handed off here and ``write_state()`` never blocks the ESPHome loop.
-  /// The fd is owned here; the ring light calls this and never touches the fd
-  /// or the path itself. Returns false only when the ring is unusable (bad fd
-  /// / malformed frame); true means "accepted", not "written".
-  bool ring_write_hex(const char *hex72);
+  // LED ring
+  void set_ring_frame_path(const std::string &p) { this->ring_frame_path_ = p; }
+  bool ring_write_frame(const char *hex72);
 
-  // --- state queries ---
+  // Aux jack
   bool aux_plugged_read();
-  /// OEM master volume (audiod MainVolume); -1 on failure.
+
   int volume_get();
   bool volume_set(int value);
-  /// Cached audiod AllowMic (the daemon is the sole writer; avoids a LIPC
-  /// fork+exec on every state read).
+
   bool allow_mic_read();
   bool allow_mic_read_raw();
-  /// Queue an AllowMic write on the LIPC worker (non-blocking) and update the
-  /// cache optimistically. Always returns true -- the write is async and the
-  /// worker logs any failure; callers must not branch on the result.
+
   bool allow_mic_set(bool allowed);
-  /// Effective mic mute: the hardware latch OR the audiod capture gate.
   bool mic_muted();
-  /// Tracked latch state (event-toggled, correction-read corrected).
   bool latch_tracked() const { return this->mute_state_; }
 
   void on_mute_pressed();
@@ -135,24 +111,18 @@ class DotComponent : public Component {
 
   virtual bool set_mute(bool enable) = 0;
 
-  /// Input devices to open (by name), in epoll slot order. Subclasses supply
-  /// their own (biscuit: keypad + gpio-keys; donut: gpio-privacy, ...).
+  // Input event device names and handling
   virtual std::vector<std::string> input_device_names() const = 0;
-  /// Decode one input event and enqueue any resulting level transition.
-  /// ``which`` is the index into ``input_device_names()``. Called on the
-  /// evdev thread; implementations push to ``key_events_`` (base, locked).
   virtual void handle_key(int which, uint16_t code, uint32_t value) = 0;
 
  protected:
   void evdev_thread_main();
   int open_input_device(const char *expected_name);
 
-  // --- ring (fd owned here; path from YAML) ---
-  std::string frame_path_;
-  int ring_fd_{-1};
+  void lipc_thread_main();
+  void lipc_set_async(const char *service, const char *prop, int value);
 
-  // --- input device fds (one per name from input_device_names(), same order) ---
-  std::vector<int> input_fds_;
+  void ring_thread_main();
 
   // Read-only sysfs path for privacy state
   const char *privacy_state_path_{nullptr};
@@ -173,7 +143,8 @@ class DotComponent : public Component {
   binary_sensor::BinarySensor *volume_up_key_{nullptr};
   binary_sensor::BinarySensor *volume_down_key_{nullptr};
 
-  // --- evdev ---
+  // evdev thread, events and input file descriptors
+  std::vector<int> input_fds_;
   std::thread evdev_thread_;
   std::atomic<bool> evdev_stop_{false};
   std::mutex key_event_mutex_;
@@ -188,35 +159,21 @@ class DotComponent : public Component {
   };
   std::vector<KeyEvent> key_events_;
 
-  // --- async LIPC worker ---
-  // lipc-set-prop fork+execs a process (~0.1 s on these cores). Run on the main
-  // loop, that stall delays the LED-ring / sensor polls and *is* the HA-mute ->
-  // ring lag, so the mute-path LIPC writes are queued here and run off-loop by
-  // lipc_thread_. One FIFO queue (not thread-per-call) keeps mute -> unmute in
-  // order. Failures are logged by the worker; the hardware latch is what
-  // actually cuts the mic, so these are OEM state-sync writes, not the mute.
-  void lipc_worker_main();
-  void lipc_set_async(const char *service, const char *prop, int value);
+  // LIPC thread and queue
   std::thread lipc_thread_;
   std::atomic<bool> lipc_stop_{false};
   std::mutex lipc_mutex_;
   std::condition_variable lipc_cv_;
   std::deque<std::string> lipc_queue_;
 
-  // --- async LED-ring writer ---
-  // Each ring frame is one blocking write() to the IS31FL3236's sysfs node —
-  // an I2C transaction (tens of ms under contention; the main loop was
-  // measured spending ~43% of wall time inside it while an animation ran).
-  // Frames are queued by ring_write_hex() and drained here off the main loop,
-  // mirroring the LIPC worker above. Bounded queue, oldest dropped on overflow
-  // (latest-wins); a failed write is logged once per failure episode.
-  void ring_worker_main();
+  // LED ring thread, queue and file descriptor
+  std::string ring_frame_path_;
+  int ring_fd_{-1};
   std::thread ring_thread_;
   std::atomic<bool> ring_stop_{false};
   std::mutex ring_mu_;
   std::condition_variable ring_cv_;
   std::deque<std::string> ring_queue_;
-  bool ring_write_error_logged_{false};
 
   bool mute_state_correct_pending_{false};
   uint32_t mute_state_correct_at_{0};
@@ -226,14 +183,7 @@ class DotComponent : public Component {
   bool allow_mic_cache_{true};
 };
 
-/// LED ring light entity — an *addressable* RGB light: a 12-segment
-/// per-segment color buffer (ESPHome's ``AddressableLight``) that is latched
-/// to the IS31FL3236 as one whole-ring frame on every show.
-///
-/// Device-agnostic: the ring never touches the kernel fd or the frame path.
-/// Those live on the device controller (``DotComponent``), which opens the
-/// fd from the YAML-supplied ``frame_path``; the light writes each frame
-/// through ``controller->ring_write_hex()``.
+// LED ring light entity as addressable RGB light
 class DotRingLight final : public light::AddressableLight {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
@@ -252,12 +202,14 @@ class DotRingLight final : public light::AddressableLight {
 
  protected:
   DotComponent *controller_{nullptr};
-  /// Segment color + per-LED effect-data buffer (allocated in setup()):
-  /// 12 * 3 color bytes followed by 12 effect-data bytes.
+
+  // Segment color + per-LED effect-data buffer
+  // 12 * 3 color bytes followed by 12 effect-data bytes.
   std::vector<uint8_t> buffer_{};
-  /// Corrected accessor over the buffer: writes get the standard light
-  /// correction (brightness + gamma), reads for the hardware use the raw
-  /// (corrected) levels.
+
+  // Corrected accessor over the buffer
+  // writes get the standard light correction (brightness + gamma)
+  // reads for the hardware use the raw (corrected) levels.
   light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {0, 1, 2}, &this->correction_};
 };
 

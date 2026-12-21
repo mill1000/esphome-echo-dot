@@ -15,49 +15,43 @@ static const char *const TAG = "dot";
 // ---------------------------------------------------------------------------
 
 void DotComponent::setup() {
-  // Open the LED-ring frame file. The path is the one per-device fact supplied
-  // by YAML (``frame_path``); the fd is owned here so the ring light never
-  // touches the path itself.
-  if (!this->frame_path_.empty()) {
-    this->ring_fd_ = open(this->frame_path_.c_str(), O_RDWR);
-    if (this->ring_fd_ < 0) {
-      ESP_LOGE(TAG, "cannot open ring frame '%s': %s", this->frame_path_.c_str(), strerror(errno));
-    }
+  // Open the LED ring frame path file
+  if (this->ring_frame_path_.empty()) {
+    ESP_LOGE(TAG, "No LED ring frame path set. LED ring light disabled.");
   } else {
-    ESP_LOGE(TAG, "no ring frame_path set; LED ring disabled");
+    this->ring_fd_ = open(this->ring_frame_path_.c_str(), O_RDWR);
+    if (this->ring_fd_ < 0) {
+      ESP_LOGE(TAG, "Failed to open LED ring frame path '%s': %s", this->ring_frame_path_.c_str(), strerror(errno));
+    }
   }
 
-  // Open the device's input devices (names supplied by the subclass).
+  // Open the input devices
   auto names = this->input_device_names();
   this->input_fds_.clear();
   for (const auto &n : names)
     this->input_fds_.push_back(this->open_input_device(n.c_str()));
 
+  // Create a thread to monitor input events
   this->evdev_thread_ = std::thread(&DotComponent::evdev_thread_main, this);
 
-  // LIPC worker: runs the mute-path lipc-set-prop fork+exec off the main loop
-  // (see lipc_set_async). Started before the boot-time allow_mic_set below so
-  // the queued write has a consumer from the first tick.
-  this->lipc_thread_ = std::thread(&DotComponent::lipc_worker_main, this);
+  // Create a thread for async LIPC writes
+  this->lipc_thread_ = std::thread(&DotComponent::lipc_thread_main, this);
 
-  // LED-ring writer: drains ring_queue_ into the IS31FL3236 sysfs node off
-  // the main loop (see ring_write_hex). The fd is already open above; frames
-  // queued before the thread starts are simply drained once it runs.
-  this->ring_thread_ = std::thread(&DotComponent::ring_worker_main, this);
+  // Create a thread for async LED ring writes
+  this->ring_thread_ = std::thread(&DotComponent::ring_thread_main, this);
 
-  // Track the latch from its physical state at boot; subsequent presses
-  // toggle it (on_mute_pressed). Reconcile the audiod capture gate with the
-  // latch — the daemon is the sole AllowMic writer (OEM services are
-  // stopped), so boot must not leave the two disagreeing.
+  // Get the current privacy (hardware mute) and software mute states
   this->mute_state_ = this->get_privacy_state();
   this->allow_mic_read_raw();
   this->allow_mic_set(!this->mute_state_);
 
-  // Keys start released; publish so HA has a definitive initial state.
+  // Publish initial values for button binary sensors
   if (this->action_key_ != nullptr)
     this->action_key_->publish_state(false);
+
   if (this->volume_up_key_ != nullptr)
     this->volume_up_key_->publish_state(false);
+
   if (this->volume_down_key_ != nullptr)
     this->volume_down_key_->publish_state(false);
 
@@ -67,7 +61,7 @@ void DotComponent::setup() {
 
 void DotComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "%s", this->device_name());
-  ESP_LOGCONFIG(TAG, "  Ring frame: %s (fd=%d)", this->frame_path_.c_str(), this->ring_fd_);
+  ESP_LOGCONFIG(TAG, "  Ring frame: %s (fd=%d)", this->ring_frame_path_.c_str(), this->ring_fd_);
   ESP_LOGCONFIG(TAG, "  Input devices: %d bound", (int) this->input_fds_.size());
   if (this->privacy_state_path_ != nullptr)
     ESP_LOGCONFIG(TAG, "  Privacy latch: %s", this->privacy_state_path_);
@@ -132,44 +126,6 @@ void DotComponent::loop() {
       case KeyEvent::MutePress:
         this->on_mute_pressed();
         break;
-    }
-  }
-}
-
-bool DotComponent::ring_write_hex(const char *hex72) {
-  if (this->ring_fd_ < 0 || strlen(hex72) != RING_SEGMENTS * 6)
-    return false;
-  char buf[RING_SEGMENTS * 6 + 2];
-  int n = snprintf(buf, sizeof(buf), "%s\n", hex72);
-  {
-    std::lock_guard<std::mutex> lock(this->ring_mu_);
-    if (static_cast<int>(this->ring_queue_.size()) >= RING_QUEUE_MAX)
-      this->ring_queue_.pop_front();  // writer falling behind: latest wins
-    this->ring_queue_.emplace_back(buf, static_cast<size_t>(n));
-  }
-  this->ring_cv_.notify_one();
-  return true;
-}
-
-void DotComponent::ring_worker_main() {
-  while (true) {
-    std::string frame;
-    {
-      std::unique_lock<std::mutex> lock(this->ring_mu_);
-      this->ring_cv_.wait(lock, [this] { return !this->ring_queue_.empty() || this->ring_stop_; });
-      if (this->ring_stop_ && this->ring_queue_.empty())
-        break;
-      frame = std::move(this->ring_queue_.front());
-      this->ring_queue_.pop_front();
-    }
-    const ssize_t rc = write(this->ring_fd_, frame.data(), frame.size());
-    if (rc != static_cast<ssize_t>(frame.size())) {
-      if (!this->ring_write_error_logged_) {
-        this->ring_write_error_logged_ = true;
-        ESP_LOGW(TAG, "ring frame write failed: %s", strerror(errno));
-      }
-    } else {
-      this->ring_write_error_logged_ = false;
     }
   }
 }
@@ -296,6 +252,10 @@ bool DotComponent::allow_mic_set(bool allowed) {
 }
 
 bool DotComponent::mic_muted() { return this->get_privacy_state() || !this->allow_mic_cache_; }
+
+// ---------------------------------------------------------------------------
+// evdev input thread
+// ---------------------------------------------------------------------------
 
 int DotComponent::open_input_device(const char *expected_name) {
   for (int i = 0; i < 8; i++) {
@@ -429,36 +389,99 @@ void DotComponent::evdev_thread_main() {
 }
 
 // ---------------------------------------------------------------------------
-// Async LIPC worker
+// Async LIPC thread
 // ---------------------------------------------------------------------------
 
-void DotComponent::lipc_worker_main() {
+void DotComponent::lipc_thread_main() {
   while (!this->lipc_stop_.load()) {
+    // Get command
     std::string cmd;
     {
       std::unique_lock<std::mutex> lock(this->lipc_mutex_);
       this->lipc_cv_.wait(lock, [this] { return this->lipc_stop_.load() || !this->lipc_queue_.empty(); });
+
       if (this->lipc_stop_.load() && this->lipc_queue_.empty())
         break;
+
       cmd = this->lipc_queue_.front();
       this->lipc_queue_.pop_front();
     }
-    // system() blocks *this worker*, not the ESPHome loop -- that is the point.
-    // Logging off-loop follows the evdev thread's precedent. A failed write is
-    // a state-sync nit, not an open mic: the hardware latch already cut it.
+
+    // Issue command via system() call
     if (system(cmd.c_str()) != 0)
       ESP_LOGE(TAG, "async LIPC failed: %s", cmd.c_str());
   }
 }
 
 void DotComponent::lipc_set_async(const char *service, const char *prop, int value) {
+  // Construct LIPC set command
   std::string cmd =
       std::string(LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
+
+  // Queue for execution by LIPC thread
   {
     std::lock_guard<std::mutex> lock(this->lipc_mutex_);
     this->lipc_queue_.push_back(cmd);
   }
+
   this->lipc_cv_.notify_one();
+}
+
+// ---------------------------------------------------------------------------
+// LED ring thread
+// ---------------------------------------------------------------------------
+
+bool DotComponent::ring_write_frame(const char *hex72) {
+  if (this->ring_fd_ < 0 || strlen(hex72) != RING_SEGMENTS * 6)
+    return false;
+
+  // Queue frame for consumption by ring thread
+  char buf[RING_SEGMENTS * 6 + 2];
+  int n = snprintf(buf, sizeof(buf), "%s\n", hex72);
+  {
+    std::lock_guard<std::mutex> lock(this->ring_mu_);
+
+    if (static_cast<int>(this->ring_queue_.size()) >= RING_QUEUE_MAX)
+      this->ring_queue_.pop_front();
+
+    this->ring_queue_.emplace_back(buf, static_cast<size_t>(n));
+  }
+
+  this->ring_cv_.notify_one();
+
+  return true;
+}
+
+void DotComponent::ring_thread_main() {
+  static bool error_logged = false;
+
+  while (true) {
+    // Get frame from queue
+    std::string frame;
+    {
+      std::unique_lock<std::mutex> lock(this->ring_mu_);
+      this->ring_cv_.wait(lock, [this] { return !this->ring_queue_.empty() || this->ring_stop_; });
+
+      if (this->ring_stop_ && this->ring_queue_.empty())
+        break;
+
+      frame = std::move(this->ring_queue_.front());
+      this->ring_queue_.pop_front();
+    }
+
+    // Write frame to ring file
+    const ssize_t rc = write(this->ring_fd_, frame.data(), frame.size());
+    if (rc == static_cast<ssize_t>(frame.size())) {
+      error_logged = false;
+      continue;
+    }
+
+    // Log failing writes only once
+    if (!error_logged) {
+      ESP_LOGW(TAG, "Failed to write LED ring frame: %s", strerror(errno));
+      error_logged = true;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -492,7 +515,7 @@ void DotRingLight::write_state(light::LightState *state) {
     p += snprintf(p, 7, "%02x%02x%02x", c.red, c.green, c.blue);
   }
 
-  this->controller_->ring_write_hex(hex);
+  this->controller_->ring_write_frame(hex);
 
   this->mark_shown_();
 }
