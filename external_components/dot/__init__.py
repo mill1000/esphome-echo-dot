@@ -14,7 +14,6 @@ AUTO_LOAD = ["binary_sensor", "button", "sensor", "switch"]
 
 dot_ns = cg.esphome_ns.namespace("dot")
 DotComponent = dot_ns.class_("DotComponent", cg.Component)
-DotAudioComponent = dot_ns.class_("DotAudioComponent", cg.Component)
 
 CONF_AUDIO = "audio"
 CONF_CAPTURE_STREAM = "capture_stream"

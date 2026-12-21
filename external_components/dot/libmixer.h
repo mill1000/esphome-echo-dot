@@ -4,8 +4,8 @@
 // Echo Dot (biscuit, donut). This is the mixer client API — the only
 // supported way to reach the audio pipeline on this unit: the library brokers
 // every stream through the `mixer` daemon (uid audio), which owns the hardware
-// and the AFE. We never touch ALSA directly, and the library is never bundled —
-// it ships in /system/lib and is dlopen'ed at runtime (dot_audio.cpp).
+// and the AFE. The library is never bundled — it ships in /system/lib and is
+// dlopen'ed at runtime.
 //
 // ABI evidence:
 //   - symbol presence: `llvm-nm -D --defined-only libmixerAPI.so` exports every
@@ -15,20 +15,18 @@
 //     (references/device_libs/mic_test.c, play_test.c) resolved these exact
 //     prototypes through dlsym and drove real capture/playback with them.
 //
-// The library exports more than we use (MixerOpenPlay, MixerGetBufRec,
+// The library exports more than is declared here (MixerOpenPlay, MixerGetBufRec,
 // MixerGetBufPlayTimed, MixerGetBufRecTimed's non-Timed sibling,
 // MixerGetBufSize, MixerPause/Drain/Flush/Resume, MixerSetupAsyncCallbacks,
-// MixerMultiChannelAsrSetup, ...). Only the entry points the daemon actually
-// calls are declared — adding one here means the daemon calls it.
+// MixerMultiChannelAsrSetup, ...). Only the entry points with a call site are
+// declared — adding one here means something calls it.
 //
 // Declarations only. Nothing here is linked against libmixerAPI.so: the
 // prototypes exist so the call sites are type-checked and the ABI is recorded,
-// and the resolved function pointers are obtained by dlsym (see MixerApi in
-// dot_audio.h, which derives every pointer type from these declarations).
+// and the resolved function pointers are obtained by dlsym at runtime.
 // The exported symbol name is identical to the declared name for each entry
-// point, so the dlsym string in mixer_load() is the only thing that can drift
-// from the declaration; a mismatch surfaces as a null pointer, which
-// MixerApi::loaded() rejects.
+// point, so the dlsym string is the only thing that can drift from the
+// declaration; a mismatch surfaces as a null pointer.
 
 #include <stdint.h>
 
@@ -49,19 +47,19 @@ typedef struct MixerDataTrans MixerDataTrans;
 //
 // Known names: "micAsr" (1 ch — the AFE output: echo-cancelled, beamformed,
 // VAD-gated; this is the capture target), "micMultiChAsr" (2 ch), "ASR_out",
-// "loopback" (a playback monitor). MixerOpenRec is the 1-channel wrapper we do
-// not use, since it hides the channel count.
+// "loopback" (a playback monitor). MixerOpenRec is the 1-channel wrapper,
+// omitted because it hides the channel count.
 //
 // Opening creates the client control file /data/mixer_streams/<name>; the mixer
 // reads it through the client's supplementary group aipc (gid 2901), so the
-// calling process must adopt that gid first (AIPC_GID, dot_audio.h) or the
-// open fails with "AddStream: Failed to open".
+// calling process must adopt that gid first or the open fails with
+// "AddStream: Failed to open".
 MixerDataTrans *MixerOpenRecCh(const char *name, int num_channels);
 
 // Fetch one filled capture block. Blocks up to ~1500 ms for a block; returns the
 // buffer pointer (owned by the library — copy before releasing), sets *status
 // (0 = ok) and *size (bytes available). timestamps is a two-word array the
-// library fills with the block's timing; the daemon does not use it.
+// library fills with the block's timing.
 //
 // Every block must be paired with MixerReleaseBufRec() before the next call.
 void *MixerGetBufRecTimed(MixerDataTrans *handle, int *status, uint32_t *size, uint32_t *timestamps);
@@ -72,12 +70,12 @@ int MixerReleaseBufRec(MixerDataTrans *handle);
 // --- playback (write path) -------------------------------------------------
 
 // Open a playback stream. rate must be 4000..96000, num_channels 1..50, bits 16
-// or 32; flags is unused (the daemon passes 0). Returns NULL if the mixer
+// or 32; flags is unused (pass 0). Returns NULL if the mixer
 // rejects it.
 //
 // Known names: "WHA", "Voip", "LineIn", and the default "Music" — the main
-// content path (TTS + media), which is what this daemon writes. Block size is
-// per-name and per-format; "Music" at 48 kHz stereo s16 is the media format.
+// content path (TTS + media). Block size is per-name and per-format; "Music"
+// at 48 kHz stereo s16 is the media format.
 //
 // Playing through the mixer rather than ALSA is what keeps the OEM pipeline
 // intact: the AFE takes the playback as its echo reference and cancels it out
@@ -86,7 +84,7 @@ MixerDataTrans *MixerOpenPlayAdv(int rate, int num_channels, uint32_t bits, uint
 
 // Fetch one writable playback slot. Blocks up to ~1500 ms for a slot; returns
 // the buffer pointer (write into it), sets *status (0 = ok) and *size (writable
-// bytes). The daemon fills size bytes and commits with MixerReleaseBufPlay.
+// bytes). The caller fills size bytes and commits with MixerReleaseBufPlay.
 void *MixerGetBufPlay(MixerDataTrans *handle, int *status, uint32_t *size);
 
 // Commit one written slot, telling the mixer how many bytes were actually
@@ -96,23 +94,20 @@ int MixerReleaseBufPlay(MixerDataTrans *handle, uint32_t written_bytes);
 // Bytes of committed audio the mixer has not played out yet — the occupancy of
 // the playback queue. Verified on-device (references/device_libs/depth_test.c):
 // it rises by one slot per MixerReleaseBufPlay and falls as the DSP consumes
-// it, so it is a true depth query. The daemon uses it to cap how deep the OEM
-// buffer is allowed to run (DotAudioComponent::playback_buffered_bytes).
+// it, so it is a true depth query.
 uint32_t MixerGetNumBytes(MixerDataTrans *handle);
 
 // Discard every committed-but-unplayed slot and return the stream to an empty,
 // writable state without closing it. Verified on-device
 // (references/device_libs/flush_test.c): occupancy drops to 0 immediately and
 // subsequent MixerGetBufPlay/MixerReleaseBufPlay keep working. Used for an
-// instant stop instead of draining the queue at real time
-// (DotAudioComponent::playback_flush).
+// instant stop instead of draining the queue at real time.
 int MixerFlush(MixerDataTrans *handle);
 
 // Milliseconds of playback underflow the DSP has seen on this stream. Sampled
-// by references/device_libs/depth_test.c (stayed 0 through fill/drain cycles);
-// the daemon reads it after every block commit and logs increases
-// (DotAudioComponent::playback_underflow_ms). Treat the units as
-// "whatever the OEM counts" — a monotone counter we diff, not a calibration.
+// by references/device_libs/depth_test.c (stayed 0 through fill/drain cycles).
+// Treat the units as "whatever the OEM counts" — a monotone counter, not a
+// calibration.
 int MixerGetUnderflowMs(MixerDataTrans *handle);
 
 // --- shared ----------------------------------------------------------------

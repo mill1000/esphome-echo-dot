@@ -1,11 +1,4 @@
-"""Echo Dot button platform.
-
-Gen 3 (donut)'s privacy latch is *engage-only* in software — the kernel driver
-rejects writing 0 — so mute is modelled as a one-shot **button** that engages
-the latch, not a two-state switch. Unmute is hardware-only (the physical
-privacy button). Biscuit keeps the two-state ``DotMuteSwitch``; only the donut
-device fragment instantiates this.
-"""
+"""Echo Dot button platform."""
 
 import esphome.codegen as cg
 from esphome.components import button
@@ -35,10 +28,5 @@ async def to_code(config):
     parent = await cg.get_variable(config[CONF_DEVICE_ID])
 
     if mute := config.get(CONF_MUTE):
-        # new_button() creates the entity and wires it up end to end
-        # (queue_entity_register + platform-component registration + the
-        # on_press automations). A button has no Component lifecycle (no
-        # setup/loop), so — unlike the switch/binary_sensor platforms — there
-        # is no cg.register_component() call here.
         mute_var = await button.new_button(mute)
-        cg.add(mute_var.set_controller(parent))
+        cg.add(mute_var.set_parent(parent))

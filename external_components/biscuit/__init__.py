@@ -6,7 +6,6 @@ from esphome.components.dot import (
     CONF_AUDIO,
     CONF_CAPTURE_STREAM,
     CONF_PLAYBACK_STREAM,
-    DotAudioComponent,
     DotComponent,
     dot_ns,
 )
@@ -22,7 +21,7 @@ BiscuitComponent = biscuit_ns.class_("BiscuitComponent", DotComponent)
 
 CONF_FRAME_PATH = "frame_path"
 
-AUDIO_SCHEMA = AUDIO_OPTIONS.extend({cv.GenerateID(): cv.declare_id(DotAudioComponent)})
+AUDIO_SCHEMA = AUDIO_OPTIONS
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -38,19 +37,13 @@ async def to_code(config):
     cg.add_global(dot_ns.using)
     cg.add_global(biscuit_ns.using)
 
-    # Construct the Gen-2 subclass into storage sized for it; the declared
-    # pointer stays the base type so entity platforms polymorphically reach it.
-    rhs = BiscuitComponent.new()
-    var = cg.Pvariable(config[CONF_ID], rhs)
+    # Construct the biscuit subclass but type the pointer as the base
+    # type so entity platforms polymorphically reach it.
+    var = cg.Pvariable(config[CONF_ID], BiscuitComponent.new())
     await cg.register_component(var, config)
     cg.add(var.set_ring_frame_path(config[CONF_FRAME_PATH]))
 
-    # The OEM audio pipeline: declared in the `audio:` block, constructed here,
-    # and consumed by the mic / speaker platforms (auto-resolved by type).
-    # Identical wiring on every device.
-    acfg = config[CONF_AUDIO]
-    audio_var = cg.new_Pvariable(acfg[CONF_ID])
-    await cg.register_component(audio_var, acfg)
-    cg.add(audio_var.set_capture_stream(acfg[CONF_CAPTURE_STREAM]))
-    cg.add(audio_var.set_playback_stream(acfg[CONF_PLAYBACK_STREAM]))
-    cg.add(audio_var.set_buffer_duration(acfg[CONF_BUFFER_DURATION]))
+    audio_config = config[CONF_AUDIO]
+    cg.add(var.set_capture_stream(audio_config[CONF_CAPTURE_STREAM]))
+    cg.add(var.set_playback_stream(audio_config[CONF_PLAYBACK_STREAM]))
+    cg.add(var.set_buffer_duration(audio_config[CONF_BUFFER_DURATION]))

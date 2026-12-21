@@ -23,17 +23,17 @@
 namespace esphome::dot {
 
 // ===========================================================================
-//  DotAudioComponent — mixer client + stream handles
+//  DotAudio — mixer client + stream handles
 // ===========================================================================
 
-void DotAudioComponent::set_master_volume(float volume) {
+void DotAudio::set_master_volume(float volume) {
   // The OEM master volume is a plain audiod LIPC property (shared core — see
   // common.h); no device-layer involvement.
   int v = static_cast<int>(volume * 100.0f + 0.5f);
   audiod_volume_set(clamp(v, 0, 100));
 }
 
-void DotAudioComponent::adopt_aipc_group() {
+void DotAudio::adopt_aipc_group() {
   if (getgid() == AIPC_GID)
     return;
   gid_t groups[1] = {AIPC_GID};
@@ -44,7 +44,7 @@ void DotAudioComponent::adopt_aipc_group() {
   }
 }
 
-bool DotAudioComponent::mixer_load() {
+bool DotAudio::mixer_load() {
   this->api_.handle = dlopen(MIXER_LIB, RTLD_NOW | RTLD_GLOBAL);
   if (this->api_.handle == nullptr) {
     ESP_LOGE(AUDIO_TAG, "dlopen(%s): %s", MIXER_LIB, dlerror());
@@ -76,19 +76,25 @@ bool DotAudioComponent::mixer_load() {
   return true;
 }
 
-void DotAudioComponent::setup() {
-  if (!this->mixer_load()) {
-    this->mark_failed();
-    return;
-  }
+bool DotAudio::audio_init() {
+  // Load libmixerAPI
+  if (!this->mixer_load())
+    return false;
+
+  // Switch groups
   this->adopt_aipc_group();
+
   auto pi = this->playback_info();
   ESP_LOGI(AUDIO_TAG, "OEM audio ready (capture=%s playback=%s %uHz %uch s%d)", this->capture_stream_.c_str(),
            this->playback_stream_.c_str(), pi.get_sample_rate(), pi.get_channels(), pi.get_bits_per_sample());
-  std::thread(&DotAudioComponent::capture_self_test, this).detach();
+
+  // Run self test
+  std::thread(&DotAudio::capture_self_test, this).detach();
+
+  return true;
 }
 
-void DotAudioComponent::capture_self_test() {
+void DotAudio::capture_self_test() {
   // Give the rest of setup a moment to settle, then verify capture end-to-end.
   std::this_thread::sleep_for(std::chrono::seconds(2));
   if (!this->capture_open()) {
@@ -118,7 +124,7 @@ void DotAudioComponent::capture_self_test() {
   this->capture_close();
 }
 
-void DotAudioComponent::dump_config() {
+void DotAudio::audio_dump_config() {
   ESP_LOGCONFIG(AUDIO_TAG, "OEM Audio");
   ESP_LOGCONFIG(AUDIO_TAG, "  Capture stream:  %s", this->capture_stream_.c_str());
   ESP_LOGCONFIG(AUDIO_TAG, "  Playback stream: %s", this->playback_stream_.c_str());
@@ -133,7 +139,7 @@ void DotAudioComponent::dump_config() {
                                                     : (this->buffer_duration_ms_ == 0 ? " (disabled)" : ""));
 }
 
-bool DotAudioComponent::capture_open(bool force) {
+bool DotAudio::capture_open(bool force) {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   // Healthy stream: a consumer takes another reference; a force call is
   // a no-op (its consumer already holds one — the empty read was transient).
@@ -186,7 +192,7 @@ bool DotAudioComponent::capture_open(bool force) {
   return true;
 }
 
-void DotAudioComponent::capture_close() {
+void DotAudio::capture_close() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return;
@@ -201,18 +207,18 @@ void DotAudioComponent::capture_close() {
   ESP_LOGI(AUDIO_TAG, "capture '%s' closed", this->capture_stream_.c_str());
 }
 
-void DotAudioComponent::capture_invalidate() {
+void DotAudio::capture_invalidate() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   // See the header: force the next capture_open(true) down the reopen path.
   this->capture_fail_count_ = CAPTURE_FAIL_THRESHOLD;
 }
 
-bool DotAudioComponent::capture_is_open() {
+bool DotAudio::capture_is_open() {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   return this->rec_handle_ != nullptr;
 }
 
-size_t DotAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
+size_t DotAudio::capture_read(uint8_t *buf, size_t max_len) {
   std::lock_guard<std::mutex> lock(this->capture_mu_);
   if (this->rec_handle_ == nullptr)
     return 0;
@@ -236,7 +242,7 @@ size_t DotAudioComponent::capture_read(uint8_t *buf, size_t max_len) {
   return n;
 }
 
-bool DotAudioComponent::playback_open() {
+bool DotAudio::playback_open() {
   if (this->play_handle_ != nullptr)
     return true;
   if (this->api_.open_play == nullptr)
@@ -254,7 +260,7 @@ bool DotAudioComponent::playback_open() {
   return true;
 }
 
-void DotAudioComponent::playback_close() {
+void DotAudio::playback_close() {
   if (this->play_handle_ == nullptr)
     return;
   this->api_.close(this->play_handle_);
@@ -262,7 +268,7 @@ void DotAudioComponent::playback_close() {
   ESP_LOGI(AUDIO_TAG, "playback '%s' closed", this->playback_stream_.c_str());
 }
 
-size_t DotAudioComponent::playback_write(const uint8_t *buf, size_t len) {
+size_t DotAudio::playback_write(const uint8_t *buf, size_t len) {
   if (this->play_handle_ == nullptr)
     return 0;
   size_t off = 0;
@@ -282,37 +288,37 @@ size_t DotAudioComponent::playback_write(const uint8_t *buf, size_t len) {
   return off;
 }
 
-size_t DotAudioComponent::playback_buffered_bytes() {
+size_t DotAudio::playback_buffered_bytes() {
   if (this->play_handle_ == nullptr || this->api_.get_num_bytes == nullptr)
     return 0;
   return static_cast<size_t>(this->api_.get_num_bytes(this->play_handle_));
 }
 
-size_t DotAudioComponent::playback_buffer_cap_bytes() const {
+size_t DotAudio::playback_buffer_cap_bytes() const {
   if (this->buffer_duration_ms_ == 0)
     return 0;
   return this->playback_info().ms_to_bytes(this->buffer_duration_ms_);
 }
 
-void DotAudioComponent::playback_flush() {
+void DotAudio::playback_flush() {
   if (this->play_handle_ == nullptr || this->api_.flush == nullptr)
     return;
   this->api_.flush(this->play_handle_);
 }
 
-int DotAudioComponent::playback_underflow_ms() {
+int DotAudio::playback_underflow_ms() {
   if (this->play_handle_ == nullptr || this->api_.underflow_ms == nullptr)
     return -1;
   return this->api_.underflow_ms(this->play_handle_);
 }
 
 // ===========================================================================
-//  DotAudioMic — AFE-processed capture published to ESPHome
+//  DotMicrophone — AFE-processed capture published to ESPHome
 // ===========================================================================
 
-void DotAudioMic::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
+void DotMicrophone::setup() { this->audio_stream_info_ = this->parent_->capture_info(); }
 
-void DotAudioMic::start() {
+void DotMicrophone::start() {
   // Always take a capture reference, even when already running: capture_open()
   // is refcounted and reuses an already-open stream, so every consumer holds
   // its own reference and one consumer's stop() can never yank the stream out
@@ -326,12 +332,12 @@ void DotAudioMic::start() {
   this->state_ = microphone::STATE_STARTING;
   this->stopping_ = false;
   this->running_ = true;
-  this->capture_thread_ = std::thread(&DotAudioMic::capture_thread_main, this);
+  this->capture_thread_ = std::thread(&DotMicrophone::capture_thread_main, this);
   this->state_ = microphone::STATE_RUNNING;
   ESP_LOGI(AUDIO_TAG, "mic running");
 }
 
-void DotAudioMic::stop() {
+void DotMicrophone::stop() {
   if (!this->running_)
     return;
   // Release our reference first. If other consumers still hold the stream,
@@ -355,7 +361,7 @@ void DotAudioMic::stop() {
   ESP_LOGI(AUDIO_TAG, "mic stopped");
 }
 
-void DotAudioMic::capture_thread_main() {
+void DotMicrophone::capture_thread_main() {
   auto info = this->parent_->capture_info();
   // One mixer block for micAsr is 800 samples (50 ms); size the read buffer to it.
   const size_t block = info.frames_to_bytes(800);
@@ -368,12 +374,12 @@ void DotAudioMic::capture_thread_main() {
     // usually tears the stream down, so on resume invalidate the stale handle
     // and force a fresh open (rate-limited internally; failed reads after a
     // missed window are the backstop).
-    if (this->controller_ != nullptr && this->controller_->mic_muted()) {
+    if (this->parent_ != nullptr && this->parent_->mic_muted()) {
       if (!paused) {
         paused = true;
         ESP_LOGI(AUDIO_TAG, "mic gated — capture paused (wake engine idle)");
       }
-      while (this->running_ && !this->stopping_ && this->controller_->mic_muted())
+      while (this->running_ && !this->stopping_ && this->parent_->mic_muted())
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
       if (!this->running_ || this->stopping_)
         break;

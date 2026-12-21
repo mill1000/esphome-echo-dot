@@ -25,4 +25,4 @@ async def to_code(config):
     ring = await light.new_light(config[CONF_RING_LIGHT])
     await cg.register_component(ring, config[CONF_RING_LIGHT])
     device = await cg.get_variable(config[CONF_DEVICE_ID])
-    cg.add(ring.set_controller(device))
+    cg.add(ring.set_parent(device))

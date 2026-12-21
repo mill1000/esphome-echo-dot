@@ -51,11 +51,10 @@ async def to_code(config):
     if mute := config.get(CONF_MUTE):
         mute_var = await switch.new_switch(mute)
         await cg.register_component(mute_var, mute)
-        cg.add(mute_var.set_controller(parent))
+        cg.add(mute_var.set_parent(parent))
         cg.add(parent.set_mute_switch(mute_var))
 
     if led := config.get(CONF_PRIVACY_LED_BRIGHTNESS):
         led_var = await switch.new_switch(led)
         await cg.register_component(led_var, led)
-        cg.add(led_var.set_controller(parent))
-        cg.add(parent.set_privacy_led_brightness_switch(led_var))
+        cg.add(led_var.set_parent(parent))

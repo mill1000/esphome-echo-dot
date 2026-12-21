@@ -6,7 +6,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_NUM_CHANNELS, CONF_SAMPLE_RATE
 from esphome.types import ConfigType
 
-from .. import DotAudioComponent, dot_ns
+from .. import DotComponent, dot_ns
 
 CODEOWNERS = []
 DOMAIN = "dot"
@@ -32,7 +32,7 @@ CONFIG_SCHEMA = cv.All(
     speaker.SPEAKER_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(DotSpeaker),
-            cv.GenerateID("dot_audio_id"): cv.use_id(DotAudioComponent),
+            cv.GenerateID("dot_device_id"): cv.use_id(DotComponent),
         }
     ),
     _set_limits,
@@ -42,8 +42,10 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    parent = await cg.get_variable(config["dot_audio_id"])
-    cg.add(var.set_parent(parent))
-    cg.add(parent.set_playback_sample_rate(config[CONF_SAMPLE_RATE]))
-    cg.add(parent.set_playback_num_channels(config[CONF_NUM_CHANNELS]))
+
+    device = await cg.get_variable(config["dot_device_id"])
+    cg.add(var.set_parent(device))
+    cg.add(device.set_playback_sample_rate(config[CONF_SAMPLE_RATE]))
+    cg.add(device.set_playback_num_channels(config[CONF_NUM_CHANNELS]))
+
     await speaker.register_speaker(var, config)

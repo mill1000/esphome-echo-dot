@@ -1,4 +1,5 @@
 #include "dot.h"
+#include "dot_audio.h"
 
 #include <cerrno>
 #include <cstring>
@@ -46,14 +47,20 @@ void DotComponent::setup() {
   this->allow_mic_set(!this->mute_state_);
 
   // Publish initial values for button binary sensors
-  if (this->action_key_ != nullptr)
-    this->action_key_->publish_state(false);
+  if (this->action_key_binary_sensor_ != nullptr)
+    this->action_key_binary_sensor_->publish_state(false);
 
-  if (this->volume_up_key_ != nullptr)
-    this->volume_up_key_->publish_state(false);
+  if (this->volume_up_key_binary_sensor_ != nullptr)
+    this->volume_up_key_binary_sensor_->publish_state(false);
 
-  if (this->volume_down_key_ != nullptr)
-    this->volume_down_key_->publish_state(false);
+  if (this->volume_down_key_binary_sensor_ != nullptr)
+    this->volume_down_key_binary_sensor_->publish_state(false);
+
+  // Initialize the OEM audio pipeline
+  if (!this->audio_init()) {
+    this->mark_failed();
+    return;
+  }
 
   ESP_LOGI(TAG, "%s ready: ring fd=%d, latch=%d, MainVolume=%d, aux_plugged=%d", this->device_name(), this->ring_fd_,
            (int) this->mute_state_, this->volume_get(), (int) this->aux_plugged_read());
@@ -66,6 +73,7 @@ void DotComponent::dump_config() {
   if (this->privacy_state_path_ != nullptr)
     ESP_LOGCONFIG(TAG, "  Privacy latch: %s", this->privacy_state_path_);
   ESP_LOGCONFIG(TAG, "  Volume: LIPC %s MainVolume (dev form via %s)", AUDIOD_SERVICE, LIPC_SET);
+  this->audio_dump_config();
 }
 
 void DotComponent::loop() {
@@ -94,33 +102,33 @@ void DotComponent::loop() {
   for (const KeyEvent &p : events) {
     switch (p) {
       case KeyEvent::ActionPress:
-        if (this->action_key_ != nullptr)
-          this->action_key_->publish_state(true);
+        if (this->action_key_binary_sensor_ != nullptr)
+          this->action_key_binary_sensor_->publish_state(true);
         break;
 
       case KeyEvent::ActionRelease:
-        if (this->action_key_ != nullptr)
-          this->action_key_->publish_state(false);
+        if (this->action_key_binary_sensor_ != nullptr)
+          this->action_key_binary_sensor_->publish_state(false);
         break;
 
       case KeyEvent::VolumeUpPress:
-        if (this->volume_up_key_ != nullptr)
-          this->volume_up_key_->publish_state(true);
+        if (this->volume_up_key_binary_sensor_ != nullptr)
+          this->volume_up_key_binary_sensor_->publish_state(true);
         break;
 
       case KeyEvent::VolumeUpRelease:
-        if (this->volume_up_key_ != nullptr)
-          this->volume_up_key_->publish_state(false);
+        if (this->volume_up_key_binary_sensor_ != nullptr)
+          this->volume_up_key_binary_sensor_->publish_state(false);
         break;
 
       case KeyEvent::VolumeDownPress:
-        if (this->volume_down_key_ != nullptr)
-          this->volume_down_key_->publish_state(true);
+        if (this->volume_down_key_binary_sensor_ != nullptr)
+          this->volume_down_key_binary_sensor_->publish_state(true);
         break;
 
       case KeyEvent::VolumeDownRelease:
-        if (this->volume_down_key_ != nullptr)
-          this->volume_down_key_->publish_state(false);
+        if (this->volume_down_key_binary_sensor_ != nullptr)
+          this->volume_down_key_binary_sensor_->publish_state(false);
         break;
 
       case KeyEvent::MutePress:
@@ -223,14 +231,8 @@ int DotComponent::volume_get() {
   int v = audiod_volume_get();
   if (v >= 0)
     this->volume_cache_ = v;
-  return v;
-}
 
-bool DotComponent::volume_set(int value) {
-  bool ok = audiod_volume_set(value);
-  if (ok)
-    this->volume_cache_ = value;
-  return ok;
+  return v;
 }
 
 bool DotComponent::allow_mic_read() { return this->allow_mic_cache_; }
@@ -504,7 +506,7 @@ void DotRingLight::dump_config() {
 void DotRingLight::clear_effect_data() { this->internal_accessor_.clear_effect_data(RING_SEGMENTS); }
 
 void DotRingLight::write_state(light::LightState *state) {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Write the color into each of the segment as RRGGBB
@@ -515,7 +517,7 @@ void DotRingLight::write_state(light::LightState *state) {
     p += snprintf(p, 7, "%02x%02x%02x", c.red, c.green, c.blue);
   }
 
-  this->controller_->ring_write_frame(hex);
+  this->parent_->ring_write_frame(hex);
 
   this->mark_shown_();
 }
@@ -525,19 +527,19 @@ void DotRingLight::write_state(light::LightState *state) {
 // ---------------------------------------------------------------------------
 
 void DotMuteSwitch::setup() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Publish initial state
-  this->publish_state(this->controller_->get_privacy_state());
+  this->publish_state(this->parent_->get_privacy_state());
 }
 
 void DotMuteSwitch::write_state(bool state) {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Set mute on device
-  if (this->controller_->set_mute(state))
+  if (this->parent_->set_mute(state))
     this->publish_state(state);
 }
 
@@ -546,11 +548,11 @@ void DotMuteSwitch::write_state(bool state) {
 // ---------------------------------------------------------------------------
 
 void DotMuteButton::press_action() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Enable mute
-  this->controller_->set_mute(true);
+  this->parent_->set_mute(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -558,23 +560,23 @@ void DotMuteButton::press_action() {
 // ---------------------------------------------------------------------------
 
 void DotPrivacyLedBrightnessSwitch::setup() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Publish initial state
-  this->publish_state(this->controller_->get_privacy_led_brightness());
+  this->publish_state(this->parent_->get_privacy_led_brightness());
 }
 
 void DotPrivacyLedBrightnessSwitch::write_state(bool state) {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
-  if (this->controller_->set_privacy_led_brightness(state ? 0 : 1))
+  if (this->parent_->set_privacy_led_brightness(state ? 0 : 1))
     this->publish_state(state);
 }
 
 void DotPrivacyLedBrightnessSwitch::loop() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   uint32_t now = millis();
@@ -583,7 +585,7 @@ void DotPrivacyLedBrightnessSwitch::loop() {
 
   this->next_poll_ = now + this->update_interval_;
 
-  this->publish_state(this->controller_->get_privacy_led_brightness());
+  this->publish_state(this->parent_->get_privacy_led_brightness());
 }
 
 // ---------------------------------------------------------------------------
@@ -591,15 +593,15 @@ void DotPrivacyLedBrightnessSwitch::loop() {
 // ---------------------------------------------------------------------------
 
 void DotAuxBinarySensor::setup() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Publish initial state
-  this->publish_state(this->controller_->aux_plugged_read());
+  this->publish_state(this->parent_->aux_plugged_read());
 }
 
 void DotAuxBinarySensor::loop() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   uint32_t now = millis();
@@ -608,7 +610,7 @@ void DotAuxBinarySensor::loop() {
 
   this->next_poll_ = now + this->update_interval_;
 
-  this->publish_state(this->controller_->aux_plugged_read());
+  this->publish_state(this->parent_->aux_plugged_read());
 }
 
 // ---------------------------------------------------------------------------
@@ -616,15 +618,15 @@ void DotAuxBinarySensor::loop() {
 // ---------------------------------------------------------------------------
 
 void DotPrivacyBinarySensor::setup() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   // Publish initial state
-  this->publish_initial_state(this->controller_->get_privacy_state());
+  this->publish_initial_state(this->parent_->get_privacy_state());
 }
 
 void DotPrivacyBinarySensor::loop() {
-  if (this->controller_ == nullptr)
+  if (this->parent_ == nullptr)
     return;
 
   uint32_t now = millis();
@@ -633,7 +635,7 @@ void DotPrivacyBinarySensor::loop() {
 
   this->next_poll_ = now + this->update_interval_;
 
-  this->publish_state(this->controller_->get_privacy_state());
+  this->publish_state(this->parent_->get_privacy_state());
 }
 
 }  // namespace esphome::dot

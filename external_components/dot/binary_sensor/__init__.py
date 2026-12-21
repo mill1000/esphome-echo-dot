@@ -81,25 +81,25 @@ async def to_code(config):
 
     if action_cfg := config.get(CONF_ACTION):
         action = await binary_sensor.new_binary_sensor(action_cfg)
-        cg.add(parent.set_action_key(action))
+        cg.add(parent.set_action_key_binary_sensor(action))
 
     if vol_up_cfg := config.get(CONF_VOLUME_UP):
         vol_up = await binary_sensor.new_binary_sensor(vol_up_cfg)
-        cg.add(parent.set_volume_up_key(vol_up))
+        cg.add(parent.set_volume_up_key_binary_sensor(vol_up))
 
     if vol_down_cfg := config.get(CONF_VOLUME_DOWN):
         vol_down = await binary_sensor.new_binary_sensor(vol_down_cfg)
-        cg.add(parent.set_volume_down_key(vol_down))
+        cg.add(parent.set_volume_down_key_binary_sensor(vol_down))
 
     if aux_cfg := config.get(CONF_AUX):
         aux = await binary_sensor.new_binary_sensor(aux_cfg)
         await cg.register_component(aux, aux_cfg)
-        cg.add(aux.set_controller(parent))
+        cg.add(aux.set_parent(parent))
 
     if privacy := config.get(CONF_PRIVACY):
         privacy_var = await binary_sensor.new_binary_sensor(privacy)
         await cg.register_component(privacy_var, privacy)
-        cg.add(privacy_var.set_controller(parent))
+        cg.add(privacy_var.set_parent(parent))
 
     if thermal_cfg := config.get(CONF_THERMAL_THROTTLE):
         throttle = await binary_sensor.new_binary_sensor(thermal_cfg)
