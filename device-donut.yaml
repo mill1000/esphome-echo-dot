@@ -7,14 +7,15 @@ donut:
     buffer_duration: 100ms
 
 button:
-  # Mute button
-  # Unlike biscuit, donut can't disable mute from software
+  # Mic privacy button
+  # Unlike biscuit, donut can't disable privacy mode from software
   - platform: dot
     mute:
-      name: Mute
+      name: Microphone Privacy
 
 binary_sensor:
-  # Expose mute state as binary sensor
-  - platform: dot
-    privacy:
-      name: Muted
+  # Expose internal mic privacy sensor
+  - platform: template
+    name: Microphone Privacy
+    icon: 'mdi:microphone-off'
+    lambda: 'return id(privacy_latch).state;'

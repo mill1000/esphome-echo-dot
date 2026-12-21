@@ -29,7 +29,7 @@ bool BiscuitComponent::set_mute(bool enable) {
     ESP_LOGW(TAG, "Failed to enable privacy mode");
 
   // Update AllowMic in audiod service
-  this->allow_mic_set(!enable);
+  this->set_allow_mic_state(!enable);
 
   return ok;
 }

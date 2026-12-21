@@ -42,10 +42,9 @@ void DotComponent::setup() {
   // Create a thread for async LED ring writes
   this->ring_thread_ = std::thread(&DotComponent::ring_thread_main, this);
 
-  // Get the current privacy (hardware mute) and software mute states
-  this->mute_state_ = this->get_privacy_state();
-  this->allow_mic_read_raw();
-  this->allow_mic_set(!this->mute_state_);
+  // Get the current privacy (hardware mute) state and update software mute state to match
+  this->privacy_state_ = this->get_privacy_state();
+  this->set_allow_mic_state(!this->privacy_state_);
 
   // Publish initial values for button binary sensors
   if (this->action_key_binary_sensor_ != nullptr)
@@ -88,11 +87,11 @@ void DotComponent::poll_privacy_state_() {
   if (this->privacy_binary_sensor_ != nullptr)
     this->privacy_binary_sensor_->publish_state(state);
 
-  if (state == this->mute_state_)
+  if (state == this->privacy_state_)
     return;
 
-  this->mute_state_ = state;
-  this->allow_mic_set(!state);
+  this->privacy_state_ = state;
+  this->set_allow_mic_state(!state);
 
   if (this->mute_switch_ != nullptr)
     this->mute_switch_->publish_state(state);
@@ -155,7 +154,7 @@ bool DotComponent::enable_privacy() {
     return false;
 
   // Set local state
-  this->mute_state_ = true;
+  this->privacy_state_ = true;
 
   // Check the current privacy state, and update local state if already enabled
   if (this->get_privacy_state()) {
@@ -171,7 +170,7 @@ bool DotComponent::disable_privacy() {
     return false;
 
   // Set local state
-  this->mute_state_ = false;
+  this->privacy_state_ = false;
 
   // Check the current privacy state, and update local state if already disabled
   if (!this->get_privacy_state()) {
@@ -202,25 +201,26 @@ bool DotComponent::get_privacy_led_brightness() {
   return Sysfs::read_int(this->privacy_led_path_) == 0;
 }
 
-bool DotComponent::aux_plugged_read() { return Sysfs::read_int(ACCDET_PATH) == 1; }
-
-bool DotComponent::allow_mic_read_raw() {
-  this->allow_mic_cache_ = Lipc::get_int(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC) == 1;
-  return this->allow_mic_cache_;
+bool DotComponent::get_allow_mic_state() {
+  this->allow_mic_state_ = Lipc::get_int(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC) == 1;
+  return this->allow_mic_state_;
 }
 
-bool DotComponent::allow_mic_set(bool allowed) {
-  // Optimistic cache update; the LIPC write itself is queued to the Lipc worker
-  // (Lipc::set) so its fork+exec never stalls the main loop -- that stall was
-  // the HA-mute -> ring lag. Always returns true; the worker logs failures.
-  // The hardware privacy latch is what actually cuts the mic at the AFE, so a
-  // transient AllowMic write failure cannot leave the mic open.
-  this->allow_mic_cache_ = allowed;
-  Lipc::set(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC, allowed ? 1 : 0);
+bool DotComponent::set_allow_mic_state(bool allow) {
+  Lipc::set(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC, allow ? 1 : 0);
+  this->allow_mic_state_ = allow;
   return true;
 }
 
-bool DotComponent::mic_muted() { return this->get_privacy_state() || !this->allow_mic_cache_; }
+bool DotComponent::mic_muted() {
+  // Mic is muted if hardware privacy is enabled or software mic state is disabled
+  return this->get_privacy_state() || !this->allow_mic_state_;
+}
+
+bool DotComponent::get_aux_plug_state() {
+  // Read aux jack state from sysfs
+  return Sysfs::read_int(ACCDET_PATH) == 1;
+}
 
 // ---------------------------------------------------------------------------
 // evdev input thread
@@ -593,7 +593,7 @@ void DotAuxBinarySensor::setup() {
     return;
 
   // Publish initial state
-  this->publish_state(this->parent_->aux_plugged_read());
+  this->publish_state(this->parent_->get_aux_plug_state());
 }
 
 void DotAuxBinarySensor::loop() {
@@ -606,7 +606,7 @@ void DotAuxBinarySensor::loop() {
 
   this->next_poll_ = now + this->update_interval_;
 
-  this->publish_state(this->parent_->aux_plugged_read());
+  this->publish_state(this->parent_->get_aux_plug_state());
 }
 
 // ---------------------------------------------------------------------------

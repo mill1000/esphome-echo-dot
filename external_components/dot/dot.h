@@ -65,11 +65,12 @@ class DotComponent : public Component, public DotAudio {
   bool ring_write_frame(const char *hex72);
 
   // Aux jack
-  bool aux_plugged_read();
+  bool get_aux_plug_state();
 
-  bool allow_mic_read_raw();
+  // Software mute state
+  bool get_allow_mic_state();
+  bool set_allow_mic_state(bool allowed);
 
-  bool allow_mic_set(bool allowed);
   bool mic_muted();
 
   // Enable/disable privacy via sysfs
@@ -131,11 +132,10 @@ class DotComponent : public Component, public DotAudio {
   std::condition_variable ring_cv_;
   std::deque<std::string> ring_queue_;
 
-  bool mute_state_{false};
+  bool allow_mic_state_{true};
+  bool privacy_state_{false};
   uint32_t next_privacy_poll_{0};
   uint32_t privacy_poll_interval_ms_{50};
-
-  bool allow_mic_cache_{true};
 };
 
 // LED ring light entity as addressable RGB light
