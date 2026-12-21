@@ -14,7 +14,7 @@ def main():
     p.add_argument(
         "--device",
         default=None,
-        help="Device serial number when ADB detects multiple devices.",
+        help="Target device when ADB detects multiple devices.",
     )
     args = p.parse_args()
 

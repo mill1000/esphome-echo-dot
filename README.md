@@ -72,7 +72,7 @@ Run the install script to install and configure the Wi-Fi.
 * Firewall rules are added to drop all inbound and outbound traffic except ESPHome, Sendspin, ADB and basic net protocols.
 
 ```sh
-./devices/install.py [config] [--ssid SSID] [--psk PSK] [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
+./devices/install.py [config] [--ssid SSID] [--psk PSK] [--hidden] [--name NAME] [--no-verify] [--device DEV]
 ```
 * `config` - ESPHome YAML config (default: `dot.yaml`).
 * `--ssid SSID` - Wi-Fi SSID to connect the device to. Omit to skip Wi-Fi configuration.
@@ -80,7 +80,7 @@ Run the install script to install and configure the Wi-Fi.
 * `--hidden` - Set if Wi-Fi SSID is hidden.
 * `--name NAME` - Customize the hostname and device name. Defaults to `echo-dot-<mac_suffix>`.
 * `--no-verify` - Skip verifying that ESPHome started after install.
-* `--device SERIAL` - ADB serial to target when more than one device is attached.
+* `--device DEV` - ADB device to target when more than one device is attached.
 
 ### 6. Add to Home Assistant
 

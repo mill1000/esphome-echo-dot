@@ -11,7 +11,7 @@ single `dot.yaml` at the repo root — the device fragment is selected by the
 **Install:**
 
 ```
-./devices/install.py [config] [--ssid SSID] [--psk PSK] [--hidden] [--name NAME] [--no-verify] [--device SERIAL]
+./devices/install.py [config] [--ssid SSID] [--psk PSK] [--hidden] [--name NAME] [--no-verify] [--device DEV]
 ```
 
 Pushes the build artifacts (daemon + ffmpeg), removes and patches the OEM

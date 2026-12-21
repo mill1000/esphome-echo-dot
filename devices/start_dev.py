@@ -2,7 +2,7 @@
 """Dev launcher for ESPHome on a rooted Echo Dot.
 
 usage: devices/start_dev.py [<config.yaml>] [--no-build] [--foreground] [--name NAME]
-                            [--device SERIAL]
+                            [--device DEV]
 """
 
 import argparse
@@ -194,7 +194,7 @@ def main():
     p.add_argument(
         "--device",
         default=None,
-        help="Device serial number when ADB detects multiple devices.",
+        help="Target device when ADB detects multiple devices.",
     )
     args = p.parse_args()
 

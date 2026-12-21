@@ -4,7 +4,7 @@
 Install the ESPHome daemon on a rooted unit over adb, disable the OEM
 services, install firewall rules and optionally configure Wi-Fi.
 
-usage: devices/install.py [<config.yaml>] [--name NAME] [--device SERIAL]
+usage: devices/install.py [<config.yaml>] [--name NAME] [--device DEV]
                           [--ssid SSID] [--psk PSK] [--hidden]
                           [--no-verify]
 """
