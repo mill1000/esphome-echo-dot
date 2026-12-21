@@ -100,6 +100,7 @@ async def to_code(config):
         privacy_var = await binary_sensor.new_binary_sensor(privacy)
         await cg.register_component(privacy_var, privacy)
         cg.add(privacy_var.set_parent(parent))
+        cg.add(parent.set_privacy_binary_sensor(privacy_var))
 
     if thermal_cfg := config.get(CONF_THERMAL_THROTTLE):
         throttle = await binary_sensor.new_binary_sensor(thermal_cfg)

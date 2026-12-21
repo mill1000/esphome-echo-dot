@@ -74,22 +74,33 @@ void DotComponent::dump_config() {
   this->audio_dump_config();
 }
 
+void DotComponent::poll_privacy_state_() {
+  uint32_t now = millis();
+  if (now < this->next_privacy_poll_)
+    return;
+
+  this->next_privacy_poll_ = now + this->privacy_poll_interval_ms_;
+
+  // Get current state
+  bool state = this->get_privacy_state();
+
+  // Update sensor
+  if (this->privacy_binary_sensor_ != nullptr)
+    this->privacy_binary_sensor_->publish_state(state);
+
+  if (state == this->mute_state_)
+    return;
+
+  this->mute_state_ = state;
+  this->allow_mic_set(!state);
+
+  if (this->mute_switch_ != nullptr)
+    this->mute_switch_->publish_state(state);
+}
+
 void DotComponent::loop() {
-  // Latch correction read: the privacy sysfs file lags the evdev event. A few
-  // seconds after a toggle, re-read once settled and adopt the file's value if
-  // it disagrees with the tracked state (covers a file that was already ahead
-  // at boot, or a press we missed).
-  if (this->mute_state_correct_pending_ && millis() >= this->mute_state_correct_at_) {
-    this->mute_state_correct_pending_ = false;
-    bool latched = this->get_privacy_state();
-    if (latched != this->mute_state_) {
-      ESP_LOGI(TAG, "latch correction: file=%d tracked=%d -> adopting file", (int) latched, (int) this->mute_state_);
-      this->mute_state_ = latched;
-      this->allow_mic_set(!latched);
-      if (this->mute_switch_ != nullptr)
-        this->mute_switch_->publish_state(latched);
-    }
-  }
+  // Poll privacy state and update sensor and mute switch
+  this->poll_privacy_state_();
 
   // Process each key event
   std::vector<KeyEvent> events;
@@ -144,14 +155,10 @@ void DotComponent::on_mute_pressed() {
   if (this->mute_switch_ != nullptr)
     this->mute_switch_->publish_state(this->mute_state_);
 
-  // Enable/disable the mic.
+  // Enable/disable the mic in the audio daemon
   bool mic_ok = this->allow_mic_set(!this->mute_state_);
   if (!mic_ok)
     ESP_LOGE(TAG, "button mute: allow_mic_set failed -- audiod capture gate may still be open");
-
-  // Arm mute state resolution
-  this->mute_state_correct_pending_ = true;
-  this->mute_state_correct_at_ = millis() + 3000;
 }
 
 bool DotComponent::get_privacy_state() {
@@ -165,43 +172,33 @@ bool DotComponent::enable_privacy() {
   if (this->privacy_enable_path_ == nullptr)
     return false;
 
+  // Set local state
+  this->mute_state_ = true;
+
   // Check the current privacy state, and update local state if already enabled
   if (this->get_privacy_state()) {
-    this->mute_state_ = true;
     return true;
   }
 
   // Enable privacy via sysfs
-  bool ok = Sysfs::write_str(this->privacy_enable_path_, "1");
-
-  // Set local state and arm state resolution
-  this->mute_state_ = true;
-  this->mute_state_correct_pending_ = true;
-  this->mute_state_correct_at_ = millis() + 3000;
-
-  return ok;
+  return Sysfs::write_str(this->privacy_enable_path_, "1");
 }
 
 bool DotComponent::disable_privacy() {
   if (this->privacy_disable_path_ == nullptr)
     return false;
 
+  // Set local state
+  this->mute_state_ = false;
+
   // Check the current privacy state, and update local state if already disabled
   if (!this->get_privacy_state()) {
-    this->mute_state_ = false;
     return true;
   }
 
   // Disable privacy via sysfs
   bool ok = Sysfs::write_str(this->privacy_disable_path_, "1");
-  ok = Sysfs::write_str(this->privacy_disable_path_, "0") && ok;
-
-  // Set local state and arm state resolution
-  this->mute_state_ = false;
-  this->mute_state_correct_pending_ = true;
-  this->mute_state_correct_at_ = millis() + 3000;
-
-  return ok;
+  return Sysfs::write_str(this->privacy_disable_path_, "0") && ok;
 }
 
 bool DotComponent::set_privacy_led_brightness(int value) {
@@ -638,21 +635,11 @@ void DotPrivacyBinarySensor::setup() {
   if (this->parent_ == nullptr)
     return;
 
+  // Pass configured poll interval to the parent which does the actually polling
+  this->parent_->set_privacy_poll_interval_ms(this->update_interval_);
+
   // Publish initial state
   this->publish_initial_state(this->parent_->get_privacy_state());
-}
-
-void DotPrivacyBinarySensor::loop() {
-  if (this->parent_ == nullptr)
-    return;
-
-  uint32_t now = millis();
-  if (now < this->next_poll_)
-    return;
-
-  this->next_poll_ = now + this->update_interval_;
-
-  this->publish_state(this->parent_->get_privacy_state());
 }
 
 }  // namespace esphome::dot

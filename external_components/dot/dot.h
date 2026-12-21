@@ -50,6 +50,7 @@ class DotComponent : public Component, public DotAudio {
   SUB_BINARY_SENSOR(action_key)
   SUB_BINARY_SENSOR(volume_up_key)
   SUB_BINARY_SENSOR(volume_down_key)
+  SUB_BINARY_SENSOR(privacy)
 
   virtual const char *device_name() const { return "Echo Dot"; }
 
@@ -57,6 +58,8 @@ class DotComponent : public Component, public DotAudio {
   void setup() override;
   void loop() override;
   void dump_config() override;
+
+  void set_privacy_poll_interval_ms(uint32_t ms) { this->privacy_poll_interval_ms_ = ms; }
 
   // LED ring
   void set_ring_frame_path(const std::string &p) { this->ring_frame_path_ = p; }
@@ -88,6 +91,8 @@ class DotComponent : public Component, public DotAudio {
   virtual void handle_key(int which, uint16_t code, uint32_t value) = 0;
 
  protected:
+  void poll_privacy_state_(void);
+
   void evdev_thread_main();
   int open_input_device(const char *expected_name);
 
@@ -130,9 +135,9 @@ class DotComponent : public Component, public DotAudio {
   std::condition_variable ring_cv_;
   std::deque<std::string> ring_queue_;
 
-  bool mute_state_correct_pending_{false};
-  uint32_t mute_state_correct_at_{0};
   bool mute_state_{false};
+  uint32_t next_privacy_poll_{0};
+  uint32_t privacy_poll_interval_ms_{50};
 
   bool allow_mic_cache_{true};
 };
@@ -216,10 +221,8 @@ class DotPrivacyBinarySensor final : public binary_sensor::BinarySensor,
   void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
-  void loop() override;
 
  protected:
-  uint32_t next_poll_{0};
   uint32_t update_interval_{50};
 };
 
