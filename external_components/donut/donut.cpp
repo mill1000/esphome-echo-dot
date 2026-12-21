@@ -10,8 +10,6 @@ namespace esphome::donut {
 using esphome::dot::INPUT_KEY_MUTE;
 using esphome::dot::INPUT_KEY_VOLUMEDOWN;
 using esphome::dot::INPUT_KEY_VOLUMEUP;
-// (Pending is DotComponent's protected nested enum; it resolves through
-// inheritance inside handle_key() below, so no using-declaration is needed.)
 
 static const char *const TAG = "donut";
 
@@ -57,44 +55,41 @@ bool DonutComponent::set_mute(bool muted) {
 
 void DonutComponent::handle_key(int which, uint16_t code, uint32_t value) {
   const bool is_privacy = (which == 0);
-  Pending p;
+  KeyEvent p;
   bool push = false;
 
   if (is_privacy && code == INPUT_KEY_MUTE) {
-    // Latch: finger-down edge toggles the latched position. The base's
-    // latch_toggled() flips the tracked state, publishes the mute switch,
-    // gates AllowMic, and schedules the settled correction read.
     if (value == 1) {
-      p = Pending::LatchToggled;
+      p = KeyEvent::MutePress;
       push = true;
     }
   } else if (!is_privacy && code == INPUT_KEY_ACTION) {
     if (value == 1 && !this->lvl_action_) {
-      p = Pending::ActionOn;
+      p = KeyEvent::ActionPress;
       push = true;
       this->lvl_action_ = true;
     } else if (value == 0 && this->lvl_action_) {
-      p = Pending::ActionOff;
+      p = KeyEvent::ActionRelease;
       push = true;
       this->lvl_action_ = false;
     }
   } else if (!is_privacy && code == INPUT_KEY_VOLUMEUP) {
     if (value == 1 && !this->lvl_volup_) {
-      p = Pending::VolumeUpOn;
+      p = KeyEvent::VolumeUpPress;
       push = true;
       this->lvl_volup_ = true;
     } else if (value == 0 && this->lvl_volup_) {
-      p = Pending::VolumeUpOff;
+      p = KeyEvent::VolumeUpRelease;
       push = true;
       this->lvl_volup_ = false;
     }
   } else if (!is_privacy && code == INPUT_KEY_VOLUMEDOWN) {
     if (value == 1 && !this->lvl_voldown_) {
-      p = Pending::VolumeDownOn;
+      p = KeyEvent::VolumeDownPress;
       push = true;
       this->lvl_voldown_ = true;
     } else if (value == 0 && this->lvl_voldown_) {
-      p = Pending::VolumeDownOff;
+      p = KeyEvent::VolumeDownRelease;
       push = true;
       this->lvl_voldown_ = false;
     }
@@ -102,8 +97,9 @@ void DonutComponent::handle_key(int which, uint16_t code, uint32_t value) {
 
   if (!push)
     return;
-  std::lock_guard<std::mutex> lock(this->pending_mutex_);
-  this->pending_.push_back(p);
+
+  std::lock_guard<std::mutex> lock(this->key_event_mutex_);
+  this->key_events_.push_back(p);
 }
 
 }  // namespace esphome::donut

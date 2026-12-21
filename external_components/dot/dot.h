@@ -153,7 +153,7 @@ class DotComponent : public Component {
   virtual std::vector<std::string> input_device_names() const = 0;
   /// Decode one input event and enqueue any resulting level transition.
   /// ``which`` is the index into ``input_device_names()``. Called on the
-  /// evdev thread; implementations push to ``pending_`` (base, locked).
+  /// evdev thread; implementations push to ``key_events_`` (base, locked).
   virtual void handle_key(int which, uint16_t code, uint32_t value) = 0;
 
  protected:
@@ -190,17 +190,17 @@ class DotComponent : public Component {
   // --- evdev ---
   std::thread evdev_thread_;
   std::atomic<bool> evdev_stop_{false};
-  std::mutex pending_mutex_;
-  enum class Pending {
-    ActionOn,
-    ActionOff,
-    VolumeUpOn,
-    VolumeUpOff,
-    VolumeDownOn,
-    VolumeDownOff,
-    LatchToggled,
+  std::mutex key_event_mutex_;
+  enum class KeyEvent {
+    ActionPress,
+    ActionRelease,
+    VolumeUpPress,
+    VolumeUpRelease,
+    VolumeDownPress,
+    VolumeDownRelease,
+    MutePress,
   };
-  std::vector<Pending> pending_;
+  std::vector<KeyEvent> key_events_;
 
   // --- async LIPC worker ---
   // lipc-set-prop fork+execs a process (~0.1 s on these cores). Run on the main

@@ -91,38 +91,45 @@ void DotComponent::loop() {
     }
   }
 
-  std::vector<Pending> items;
+  // Process each key event
+  std::vector<KeyEvent> events;
   {
-    std::lock_guard<std::mutex> lock(this->pending_mutex_);
-    items.swap(this->pending_);
+    std::lock_guard<std::mutex> lock(this->key_event_mutex_);
+    events.swap(this->key_events_);
   }
-  for (const Pending &p : items) {
+  for (const KeyEvent &p : events) {
     switch (p) {
-      case Pending::ActionOn:
+      case KeyEvent::ActionPress:
         if (this->action_key_ != nullptr)
           this->action_key_->publish_state(true);
         break;
-      case Pending::ActionOff:
+
+      case KeyEvent::ActionRelease:
         if (this->action_key_ != nullptr)
           this->action_key_->publish_state(false);
         break;
-      case Pending::VolumeUpOn:
+
+      case KeyEvent::VolumeUpPress:
         if (this->volume_up_key_ != nullptr)
           this->volume_up_key_->publish_state(true);
         break;
-      case Pending::VolumeUpOff:
+
+      case KeyEvent::VolumeUpRelease:
         if (this->volume_up_key_ != nullptr)
           this->volume_up_key_->publish_state(false);
         break;
-      case Pending::VolumeDownOn:
+
+      case KeyEvent::VolumeDownPress:
         if (this->volume_down_key_ != nullptr)
           this->volume_down_key_->publish_state(true);
         break;
-      case Pending::VolumeDownOff:
+
+      case KeyEvent::VolumeDownRelease:
         if (this->volume_down_key_ != nullptr)
           this->volume_down_key_->publish_state(false);
         break;
-      case Pending::LatchToggled:
+
+      case KeyEvent::MutePress:
         this->latch_toggled();
         break;
     }
@@ -239,7 +246,7 @@ bool DotComponent::latch_engage() {
   if (this->privacy_cut_path_ == nullptr)
     return false;
   // Decide from the hardware, not the tracked flag. latch_state_ can lag the
-  // physical latch (the 3 s correction read and a LatchToggled event race in
+  // physical latch (the 3 s correction read and a MutePress event race in
   // loop()), and trusting a stale "already latched" would skip the sysfs write
   // -- the HA mute would silently do nothing. privacy_state_read() is a cheap
   // sysfs read (no fork), safe on the main loop.
