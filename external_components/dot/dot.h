@@ -105,10 +105,6 @@ class DotComponent : public Component {
   bool ring_write_hex(const char *hex72);
 
   // --- state queries ---
-  /// Mic privacy latch state (true = mic disabled). Reads the device's state
-  /// file (``privacy_state_path_``); the path differs per device but the
-  /// semantics (1 = muted) are identical.
-  bool privacy_state_read();
   bool aux_plugged_read();
   /// OEM master volume (audiod MainVolume); -1 on failure.
   int volume_get();
@@ -124,29 +120,20 @@ class DotComponent : public Component {
   /// Effective mic mute: the hardware latch OR the audiod capture gate.
   bool mic_muted();
   /// Tracked latch state (event-toggled, correction-read corrected).
-  bool latch_tracked() const { return this->latch_state_; }
-  /// Handle a physical latch press: flip the tracked latch state (the privacy
-  /// sysfs file lags the event, so the event's toggle direction is the
-  /// trustworthy source) and follow with AllowMic + entity publish.
-  void latch_toggled();
+  bool latch_tracked() const { return this->mute_state_; }
 
-  // --- device-specific behavior (subclasses override) ---
-  /// HA -> device mute write path. Biscuit drives the hardware privacy latch
-  /// (software cut/release) + the audiod capture gate; donut engages the latch
-  /// (engage-only) and keeps acebuttond ``muteState`` + the capture gate in
-  /// step. Returns true on success.
-  virtual bool set_mute(bool muted);
-  /// Engage the privacy latch from software. Decides from the *hardware* state
-  /// file, not the tracked ``latch_state_`` (which can lag a physical press),
-  /// so a stale flag can never skip engaging an actually-released latch.
-  virtual bool latch_engage();
-  /// Release the privacy latch from software. Hardware-state decision, exactly
-  /// as for ``latch_engage()``.
-  virtual bool latch_release();
-  /// Latch LED intensity while engaged: 0 = full, 1 = dim.
-  virtual bool latch_set_brightness(int value);
-  /// Current latch LED intensity: true = full, false = dim.
-  virtual bool latch_brightness_read();
+  void on_mute_pressed();
+
+  // Enable/disable privacy via sysfs
+  bool get_privacy_state();
+  virtual bool enable_privacy();
+  virtual bool disable_privacy();
+
+  // Set/get privacy LED brightness
+  virtual bool set_privacy_led_brightness(int value);
+  virtual bool get_privacy_led_brightness();
+
+  virtual bool set_mute(bool enable) = 0;
 
   /// Input devices to open (by name), in epoll slot order. Subclasses supply
   /// their own (biscuit: keypad + gpio-keys; donut: gpio-privacy, ...).
@@ -167,19 +154,18 @@ class DotComponent : public Component {
   // --- input device fds (one per name from input_device_names(), same order) ---
   std::vector<int> input_fds_;
 
-  // --- privacy sysfs paths (set by the subclass constructor; null = absent) ---
-  /// Read-only latch state (1 = mic disabled). Both devices have one.
+  // Read-only sysfs path for privacy state
   const char *privacy_state_path_{nullptr};
-  /// Software latch engage (write 1, no key event). Biscuit: keypad
-  /// ``enable``; donut: gpio-privacy ``enable`` (engage-only — writing 0 is
-  /// rejected, so release is hardware-only via the physical button).
-  const char *privacy_cut_path_{nullptr};
-  /// Software latch release (write 1 then 0). Biscuit: keypad
-  /// ``shutdown_dialog_state``; donut: n/a (release is not software-reachable).
-  const char *privacy_release_path_{nullptr};
-  /// Latch LED intensity (0 = full, 1 = dim). Biscuit: keypad
-  /// ``privacy_brightness``; donut: n/a (no privacy-LED sysfs).
+
+  // Sysfs path to enable privacy (write 1, no key event)
+  const char *privacy_enable_path_{nullptr};
+
+  // Sysfs path to disable for privacy (write 1 then 0)
+  const char *privacy_disable_path_{nullptr};
+
+  // Sysfs path to control privacy LED intensity (0 = full, 1 = dim)
   const char *privacy_led_path_{nullptr};
+
   // --- entity wiring ---
   DotMuteSwitch *mute_switch_{nullptr};
   DotPrivacyLedBrightness *privacy_led_brightness_{nullptr};
@@ -232,15 +218,11 @@ class DotComponent : public Component {
   std::deque<std::string> ring_queue_;
   bool ring_write_error_logged_{false};
 
-  // --- latch / volume / allow-mic state ---
-  bool latch_correct_pending_{false};
-  uint32_t latch_correct_at_{0};
+  bool mute_state_correct_pending_{false};
+  uint32_t mute_state_correct_at_{0};
+  bool mute_state_{false};
+
   int volume_cache_{-1};
-  /// Last known physical latch state; toggled immediately by evdev events
-  /// (the privacy sysfs file lags the event), corrected by a settled re-read
-  /// a few seconds after each press.
-  bool latch_state_{false};
-  /// Cached audiod AllowMic.
   bool allow_mic_cache_{true};
 };
 

@@ -29,23 +29,17 @@ namespace esphome::biscuit {
 
 using esphome::dot::DotComponent;
 
-/// Mic privacy latch state (1 = mic disabled). Read-only, reliable.
+// Read-only privacy state (mic mute). Reads as 1 when mic disabled.
 static const char *const PRIVACY_STATE_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/state";
-/// "Cut": write 1 to ENGAGE the privacy latch from software. No key event is
-/// emitted on this path (verified; echolocal uses the same write). The driver
-/// reflects the engagement into privacy_state some time later.
-static const char *const PRIVACY_CUT_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/enable";
-/// "Release": write 1 then 0 to RELEASE the latch from software. The pair
-/// stands the privacy handler down (echolocal's documented sequence).
-static const char *const PRIVACY_RELEASE_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/shutdown_dialog_state";
-/// Latch LED intensity, ENGAGED state only: 0 = full (the driver's own value
-/// on a physical press), 1 = dim. No effect while released — the LED follows
-/// the latch state itself. The kpd driver updates this file itself on hardware
-/// presses (before the input event is emitted).
+
+// Write '1' to enable privacy mode
+static const char *const PRIVACY_ENABLE_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/enable";
+
+// Write 1 then 0 to disable privacy mode
+static const char *const PRIVACY_DISABLE_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/shutdown_dialog_state";
+
+// Privacy LED intensity control. Write 0 for full, 1 for dim
 static const char *const PRIVACY_LED_PATH = "/sys/devices/soc/10010000.keypad/amz_privacy/privacy_brightness";
-/// WARNING: reading the sibling file power_button_state reboots the device
-/// (kernel hang -> SoC watchdog reset; verified, and noted in echolocal's
-/// source). Never read it.
 
 // Gen-2 momentary-key codes not shared by the base (the latch / volume codes
 // are the common INPUT_KEY_* values in esphome/components/dot/dot.h).
@@ -72,6 +66,8 @@ class BiscuitComponent final : public DotComponent {
 
   /// mtk-kpd (latch + action) then the "keys" gpio-keys device (volume).
   std::vector<std::string> input_device_names() const override;
+
+  bool set_mute(bool enable) override;
 
   /// Decode one EV_KEY event (the base already filtered to EV_KEY) into a
   /// level transition on the shared pending queue. ``which`` indexes

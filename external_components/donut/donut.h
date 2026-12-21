@@ -35,17 +35,13 @@ namespace esphome::donut {
 
 using esphome::dot::DotComponent;
 
-/// Privacy latch state (1 = mic disabled). gpio-privacy driver.
+// Read-only privacy state (mic mute). Reads as 1 when mic disabled.
 static const char *const PRIVACY_STATE_PATH = "/sys/bus/platform/devices/gpio-privacy/state";
-/// Privacy latch engage node. Writing "1" cuts the mic -- the same write
-/// acebuttond's checkPrivacyAtBoot() makes to re-assert a previous mute.
-/// Writing "0" is rejected (-EINVAL in every polarity branch): release is
-/// hardware-only via the physical button's kernel IRQ (privacy_interrupt).
+
+// Write '1' to enable privacy mode
 static const char *const PRIVACY_ENABLE_PATH = "/sys/bus/platform/devices/gpio-privacy/enable";
-// NOTE: Gen 3 has NO software-releasable latch and NO privacy-LED sysfs, so
-// privacy_release_path_ / privacy_led_path_ stay null. privacy_cut_path_ IS
-// set (to PRIVACY_ENABLE_PATH above) so the HA Mute button can engage the
-// latch through the base's latch_engage(); release stays hardware-only.
+
+// No software path to disable privacy and no privacy LED brightness
 
 /// acebuttond LIPC service + property carrying the mic-mute state.
 static const char *const BUTTOND_SERVICE = "com.doppler.buttond";
@@ -77,11 +73,7 @@ class DonutComponent final : public DotComponent {
   /// gpio-privacy (latch) then gpio-keys (volume + action).
   std::vector<std::string> input_device_names() const override;
 
-  /// HA -> device mute. Gen 3 is engage-only: set_mute(true) engages the
-  /// hardware latch (privacy_cut_path_) and syncs acebuttond `muteState` +
-  /// the audiod capture gate; set_mute(false) is a no-op (latch release is
-  /// hardware-only via the physical button). Driven by the HA Mute button.
-  bool set_mute(bool muted) override;
+  bool set_mute(bool enable) override;
 
   /// Decode one EV_KEY event (the base already filtered to EV_KEY) into a
   /// level transition on the shared pending queue. ``which`` indexes

@@ -46,12 +46,12 @@ void DotComponent::setup() {
   this->ring_thread_ = std::thread(&DotComponent::ring_worker_main, this);
 
   // Track the latch from its physical state at boot; subsequent presses
-  // toggle it (latch_toggled). Reconcile the audiod capture gate with the
+  // toggle it (on_mute_pressed). Reconcile the audiod capture gate with the
   // latch — the daemon is the sole AllowMic writer (OEM services are
   // stopped), so boot must not leave the two disagreeing.
-  this->latch_state_ = this->privacy_state_read();
+  this->mute_state_ = this->get_privacy_state();
   this->allow_mic_read_raw();
-  this->allow_mic_set(!this->latch_state_);
+  this->allow_mic_set(!this->mute_state_);
 
   // Keys start released; publish so HA has a definitive initial state.
   if (this->action_key_ != nullptr)
@@ -62,7 +62,7 @@ void DotComponent::setup() {
     this->volume_down_key_->publish_state(false);
 
   ESP_LOGI(TAG, "%s ready: ring fd=%d, latch=%d, MainVolume=%d, aux_plugged=%d", this->device_name(), this->ring_fd_,
-           (int) this->latch_state_, this->volume_get(), (int) this->aux_plugged_read());
+           (int) this->mute_state_, this->volume_get(), (int) this->aux_plugged_read());
 }
 
 void DotComponent::dump_config() {
@@ -79,12 +79,12 @@ void DotComponent::loop() {
   // seconds after a toggle, re-read once settled and adopt the file's value if
   // it disagrees with the tracked state (covers a file that was already ahead
   // at boot, or a press we missed).
-  if (this->latch_correct_pending_ && millis() >= this->latch_correct_at_) {
-    this->latch_correct_pending_ = false;
-    bool latched = this->privacy_state_read();
-    if (latched != this->latch_state_) {
-      ESP_LOGI(TAG, "latch correction: file=%d tracked=%d -> adopting file", (int) latched, (int) this->latch_state_);
-      this->latch_state_ = latched;
+  if (this->mute_state_correct_pending_ && millis() >= this->mute_state_correct_at_) {
+    this->mute_state_correct_pending_ = false;
+    bool latched = this->get_privacy_state();
+    if (latched != this->mute_state_) {
+      ESP_LOGI(TAG, "latch correction: file=%d tracked=%d -> adopting file", (int) latched, (int) this->mute_state_);
+      this->mute_state_ = latched;
       this->allow_mic_set(!latched);
       if (this->mute_switch_ != nullptr)
         this->mute_switch_->publish_state(latched);
@@ -130,7 +130,7 @@ void DotComponent::loop() {
         break;
 
       case KeyEvent::MutePress:
-        this->latch_toggled();
+        this->on_mute_pressed();
         break;
     }
   }
@@ -174,24 +174,91 @@ void DotComponent::ring_worker_main() {
   }
 }
 
-void DotComponent::latch_toggled() {
-  this->latch_state_ = !this->latch_state_;
-  // Publish the mute switch right away.
+void DotComponent::on_mute_pressed() {
+  // Switch mute state
+  this->mute_state_ = !this->mute_state_;
+
+  // Publish the updated mute switch
   if (this->mute_switch_ != nullptr)
-    this->mute_switch_->publish_state(this->latch_state_);
+    this->mute_switch_->publish_state(this->mute_state_);
+
   // Enable/disable the mic.
-  bool mic_ok = this->allow_mic_set(!this->latch_state_);
+  bool mic_ok = this->allow_mic_set(!this->mute_state_);
   if (!mic_ok)
     ESP_LOGE(TAG, "button mute: allow_mic_set failed -- audiod capture gate may still be open");
-  // Let the privacy file settle before the correction read.
-  this->latch_correct_pending_ = true;
-  this->latch_correct_at_ = millis() + 3000;
+
+  // Arm mute state resolution
+  this->mute_state_correct_pending_ = true;
+  this->mute_state_correct_at_ = millis() + 3000;
 }
 
-bool DotComponent::privacy_state_read() {
+bool DotComponent::get_privacy_state() {
   if (this->privacy_state_path_ == nullptr)
     return false;
+
   return read_sysfs_int(this->privacy_state_path_) == 1;
+}
+
+bool DotComponent::enable_privacy() {
+  if (this->privacy_enable_path_ == nullptr)
+    return false;
+
+  // Check the current privacy state, and update local state if already enabled
+  if (this->get_privacy_state()) {
+    this->mute_state_ = true;
+    return true;
+  }
+
+  // Enable privacy via sysfs
+  bool ok = sysfs_write_str(this->privacy_enable_path_, "1");
+
+  // Set local state and arm state resolution
+  this->mute_state_ = true;
+  this->mute_state_correct_pending_ = true;
+  this->mute_state_correct_at_ = millis() + 3000;
+
+  return ok;
+}
+
+bool DotComponent::disable_privacy() {
+  if (this->privacy_disable_path_ == nullptr)
+    return false;
+
+  // Check the current privacy state, and update local state if already disabled
+  if (!this->get_privacy_state()) {
+    this->mute_state_ = false;
+    return true;
+  }
+
+  // Disable privacy via sysfs
+  bool ok = sysfs_write_str(this->privacy_disable_path_, "1");
+  ok = sysfs_write_str(this->privacy_disable_path_, "0") && ok;
+
+  // Set local state and arm state resolution
+  this->mute_state_ = false;
+  this->mute_state_correct_pending_ = true;
+  this->mute_state_correct_at_ = millis() + 3000;
+
+  return ok;
+}
+
+bool DotComponent::set_privacy_led_brightness(int value) {
+  if (this->privacy_led_path_ == nullptr)
+    return false;
+
+  if (value < 0)
+    value = 0;
+  if (value > 1)
+    value = 1;
+
+  return sysfs_write_str(this->privacy_led_path_, value ? "1" : "0");
+}
+
+bool DotComponent::get_privacy_led_brightness() {
+  if (this->privacy_led_path_ == nullptr)
+    return true;
+
+  return read_sysfs_int(this->privacy_led_path_) == 0;
 }
 
 bool DotComponent::aux_plugged_read() { return read_sysfs_int(ACCDET_PATH) == 1; }
@@ -228,71 +295,7 @@ bool DotComponent::allow_mic_set(bool allowed) {
   return true;
 }
 
-bool DotComponent::mic_muted() { return this->privacy_state_read() || !this->allow_mic_cache_; }
-
-// Default (biscuit-shaped) privacy-latch control: sysfs cut/release on the
-// paths the subclass supplies. Devices whose latch is not software-releasable
-// (donut) override these / set_mute().
-bool DotComponent::set_mute(bool muted) {
-  bool ok = muted ? this->latch_engage() : this->latch_release();
-  bool mic_ok = this->allow_mic_set(!muted);
-  if (!mic_ok)
-    ESP_LOGE(TAG, "mute %d: allow_mic_set(%d) failed -- audiod capture gate may still be open", (int) muted,
-             (int) !muted);
-  return ok;
-}
-
-bool DotComponent::latch_engage() {
-  if (this->privacy_cut_path_ == nullptr)
-    return false;
-  // Decide from the hardware, not the tracked flag. latch_state_ can lag the
-  // physical latch (the 3 s correction read and a MutePress event race in
-  // loop()), and trusting a stale "already latched" would skip the sysfs write
-  // -- the HA mute would silently do nothing. privacy_state_read() is a cheap
-  // sysfs read (no fork), safe on the main loop.
-  if (this->privacy_state_read()) {
-    this->latch_state_ = true;  // resync tracking to the hardware
-    return true;
-  }
-  bool ok = sysfs_write_str(this->privacy_cut_path_, "1");
-  this->latch_state_ = true;
-  this->latch_correct_pending_ = true;
-  this->latch_correct_at_ = millis() + 3000;
-  return ok;
-}
-
-bool DotComponent::latch_release() {
-  if (this->privacy_release_path_ == nullptr)
-    return false;
-  // See latch_engage(): decide from the hardware, not the tracked flag, so a
-  // stale latch_state_ cannot skip releasing an actually-engaged latch.
-  if (!this->privacy_state_read()) {
-    this->latch_state_ = false;  // resync tracking to the hardware
-    return true;
-  }
-  bool ok = sysfs_write_str(this->privacy_release_path_, "1");
-  ok = sysfs_write_str(this->privacy_release_path_, "0") && ok;
-  this->latch_state_ = false;
-  this->latch_correct_pending_ = true;
-  this->latch_correct_at_ = millis() + 3000;
-  return ok;
-}
-
-bool DotComponent::latch_set_brightness(int value) {
-  if (this->privacy_led_path_ == nullptr)
-    return false;
-  if (value < 0)
-    value = 0;
-  if (value > 1)
-    value = 1;
-  return sysfs_write_str(this->privacy_led_path_, value ? "1" : "0");
-}
-
-bool DotComponent::latch_brightness_read() {
-  if (this->privacy_led_path_ == nullptr)
-    return true;  // no LED file: report "full" so the switch reads sensibly
-  return read_sysfs_int(this->privacy_led_path_) == 0;
-}
+bool DotComponent::mic_muted() { return this->get_privacy_state() || !this->allow_mic_cache_; }
 
 int DotComponent::open_input_device(const char *expected_name) {
   for (int i = 0; i < 8; i++) {
@@ -499,7 +502,7 @@ void DotRingLight::write_state(light::LightState *state) {
 // ---------------------------------------------------------------------------
 
 void DotMuteSwitch::setup() {
-  bool state = this->controller_ != nullptr && this->controller_->privacy_state_read();
+  bool state = this->controller_ != nullptr && this->controller_->get_privacy_state();
   this->publish_state(state);
 }
 
@@ -532,26 +535,31 @@ void DotMuteButton::press_action() {
 // ---------------------------------------------------------------------------
 
 void DotPrivacyLedBrightness::setup() {
-  bool bright = this->controller_ != nullptr && this->controller_->latch_brightness_read();
-  this->publish_state(bright);
+  if (this->controller_ == nullptr)
+    return;
+
+  this->publish_state(this->controller_->get_privacy_led_brightness());
 }
 
 void DotPrivacyLedBrightness::write_state(bool state) {
   if (this->controller_ == nullptr)
     return;
-  if (this->controller_->latch_set_brightness(state ? 0 : 1))
+
+  if (this->controller_->set_privacy_led_brightness(state ? 0 : 1))
     this->publish_state(state);
 }
 
 void DotPrivacyLedBrightness::loop() {
   if (this->controller_ == nullptr)
     return;
+
   uint32_t now = millis();
   if (now < this->next_poll_)
     return;
+
   this->next_poll_ = now + this->update_interval_;
-  // Re-sync: the driver rewrites the file on hardware latch presses.
-  this->publish_state(this->controller_->latch_brightness_read());
+
+  this->publish_state(this->controller_->get_privacy_led_brightness());
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +583,7 @@ void DotAuxSensor::loop() {
 void DotPrivacySensor::setup() {
   if (this->controller_ == nullptr)
     return;
-  this->publish_initial_state(this->controller_->privacy_state_read());
+  this->publish_initial_state(this->controller_->get_privacy_state());
 }
 
 void DotPrivacySensor::loop() {
@@ -585,7 +593,7 @@ void DotPrivacySensor::loop() {
   if (now < this->next_poll_)
     return;
   this->next_poll_ = now + this->update_interval_;
-  this->publish_state(this->controller_->privacy_state_read());
+  this->publish_state(this->controller_->get_privacy_state());
 }
 
 }  // namespace esphome::dot

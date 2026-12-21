@@ -9,15 +9,29 @@ using esphome::dot::INPUT_KEY_MUTE;
 using esphome::dot::INPUT_KEY_VOLUMEDOWN;
 using esphome::dot::INPUT_KEY_VOLUMEUP;
 
+static const char *const TAG = "biscuit";
+
 BiscuitComponent::BiscuitComponent() {
   this->privacy_state_path_ = PRIVACY_STATE_PATH;
-  this->privacy_cut_path_ = PRIVACY_CUT_PATH;
-  this->privacy_release_path_ = PRIVACY_RELEASE_PATH;
+  this->privacy_enable_path_ = PRIVACY_ENABLE_PATH;
+  this->privacy_disable_path_ = PRIVACY_DISABLE_PATH;
   this->privacy_led_path_ = PRIVACY_LED_PATH;
 }
 
 std::vector<std::string> BiscuitComponent::input_device_names() const {
   return {INPUT_NAME_KEYPAD, INPUT_NAME_GPIO_KEYS};
+}
+
+bool BiscuitComponent::set_mute(bool enable) {
+  // Enable/disable privacy mode
+  bool ok = enable ? this->enable_privacy() : this->disable_privacy();
+  if (!ok)
+    ESP_LOGW(TAG, "Failed to enable privacy mode");
+
+  // Update AllowMic in audiod service
+  this->allow_mic_set(!enable);
+
+  return ok;
 }
 
 void BiscuitComponent::handle_key(int which, uint16_t code, uint32_t value) {
