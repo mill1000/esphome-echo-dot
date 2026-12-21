@@ -91,9 +91,6 @@ class DotComponent : public Component, public DotAudio {
   void evdev_thread_main();
   int open_input_device(const char *expected_name);
 
-  void lipc_thread_main();
-  void lipc_set_async(const char *service, const char *prop, int value);
-
   void ring_thread_main();
 
   // Read-only sysfs path for privacy state
@@ -123,13 +120,6 @@ class DotComponent : public Component, public DotAudio {
     MutePress,
   };
   std::vector<KeyEvent> key_events_;
-
-  // LIPC thread and queue
-  std::thread lipc_thread_;
-  std::atomic<bool> lipc_stop_{false};
-  std::mutex lipc_mutex_;
-  std::condition_variable lipc_cv_;
-  std::deque<std::string> lipc_queue_;
 
   // LED ring thread, queue and file descriptor
   std::string ring_frame_path_;
@@ -245,25 +235,16 @@ class Lipc {
   static constexpr const char *const AUDIOD_MAIN_VOLUME = "MainVolume";
   static constexpr const char *const AUDIOD_ALLOW_MIC = "AllowMic";
 
-  static inline int get_int(const char *service, const char *prop) {
-    std::string cmd = std::string(LIPC_GET) + " " + service + " " + prop + " 2>/dev/null";
-    FILE *f = popen(cmd.c_str(), "r");
-    if (f == nullptr)
-      return -1;
-    char buf[32] = {0};
-    int ok = fgets(buf, sizeof(buf), f) != nullptr;
-    pclose(f);
-    if (!ok)
-      return -1;
-    int v = atoi(buf);
-    return (v >= 0) ? v : -1;
-  }
+  static void start_thread();
+  static void set(const char *service, const char *prop, int value);
+  static int get_int(const char *service, const char *prop);
 
-  static inline bool set(const char *service, const char *prop, int value) {
-    std::string cmd =
-        std::string(LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
-    return system(cmd.c_str()) == 0;
-  }
+ private:
+  static void worker_main();
+  static inline std::thread worker_thread_;
+  static inline std::mutex mutex_;
+  static inline std::condition_variable cv_;
+  static inline std::deque<std::string> queue_;
 };
 
 class Sysfs {

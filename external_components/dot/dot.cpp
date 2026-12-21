@@ -3,6 +3,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <format>
 #include <fcntl.h>
 #include <sys/epoll.h>
 #include <unistd.h>
@@ -35,8 +36,8 @@ void DotComponent::setup() {
   // Create a thread to monitor input events
   this->evdev_thread_ = std::thread(&DotComponent::evdev_thread_main, this);
 
-  // Create a thread for async LIPC writes
-  this->lipc_thread_ = std::thread(&DotComponent::lipc_thread_main, this);
+  // Start the async LIPC thread
+  Lipc::start_thread();
 
   // Create a thread for async LED ring writes
   this->ring_thread_ = std::thread(&DotComponent::ring_thread_main, this);
@@ -233,13 +234,13 @@ bool DotComponent::allow_mic_read_raw() {
 }
 
 bool DotComponent::allow_mic_set(bool allowed) {
-  // Optimistic cache update; the LIPC write itself is queued to the worker
-  // (lipc_set_async) so its fork+exec never stalls the main loop -- that stall
-  // was the HA-mute -> ring lag. Always returns true; the worker logs failures.
+  // Optimistic cache update; the LIPC write itself is queued to the Lipc worker
+  // (Lipc::set) so its fork+exec never stalls the main loop -- that stall was
+  // the HA-mute -> ring lag. Always returns true; the worker logs failures.
   // The hardware privacy latch is what actually cuts the mic at the AFE, so a
   // transient AllowMic write failure cannot leave the mic open.
   this->allow_mic_cache_ = allowed;
-  this->lipc_set_async(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC, allowed ? 1 : 0);
+  Lipc::set(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC, allowed ? 1 : 0);
   return true;
 }
 
@@ -389,22 +390,26 @@ void DotComponent::evdev_thread_main() {
 }
 
 // ---------------------------------------------------------------------------
-// Async LIPC thread
+// LIPC
 // ---------------------------------------------------------------------------
 
-void DotComponent::lipc_thread_main() {
-  while (!this->lipc_stop_.load()) {
+void Lipc::start_thread() {
+  if (worker_thread_.joinable())
+    return;
+
+  // Start thread
+  worker_thread_ = std::thread(&Lipc::worker_main);
+}
+
+void Lipc::worker_main() {
+  while (true) {
     // Get command
     std::string cmd;
     {
-      std::unique_lock<std::mutex> lock(this->lipc_mutex_);
-      this->lipc_cv_.wait(lock, [this] { return this->lipc_stop_.load() || !this->lipc_queue_.empty(); });
-
-      if (this->lipc_stop_.load() && this->lipc_queue_.empty())
-        break;
-
-      cmd = this->lipc_queue_.front();
-      this->lipc_queue_.pop_front();
+      std::unique_lock<std::mutex> lock(mutex_);
+      cv_.wait(lock, [] { return !queue_.empty(); });
+      cmd = std::move(queue_.front());
+      queue_.pop_front();
     }
 
     // Issue command via system() call
@@ -413,18 +418,35 @@ void DotComponent::lipc_thread_main() {
   }
 }
 
-void DotComponent::lipc_set_async(const char *service, const char *prop, int value) {
+void Lipc::set(const char *service, const char *prop, int value) {
   // Construct LIPC set command
-  std::string cmd =
-      std::string(Lipc::LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
+  std::string cmd = std::format("{} {} {} {} >/dev/null 2>&1", LIPC_SET, service, prop, value);
 
   // Queue for execution by LIPC thread
   {
-    std::lock_guard<std::mutex> lock(this->lipc_mutex_);
-    this->lipc_queue_.push_back(cmd);
+    std::lock_guard<std::mutex> lock(mutex_);
+    queue_.push_back(std::move(cmd));
   }
 
-  this->lipc_cv_.notify_one();
+  cv_.notify_one();
+}
+
+int Lipc::get_int(const char *service, const char *prop) {
+  // Construct LIPC get command
+  std::string cmd = std::format("{} {} {} 2>/dev/null", LIPC_GET, service, prop);
+
+  FILE *f = popen(cmd.c_str(), "r");
+  if (f == nullptr)
+    return -1;
+
+  char buf[32] = {0};
+  int ok = fgets(buf, sizeof(buf), f) != nullptr;
+  pclose(f);
+  if (!ok)
+    return -1;
+
+  int v = atoi(buf);
+  return (v >= 0) ? v : -1;
 }
 
 // ---------------------------------------------------------------------------
