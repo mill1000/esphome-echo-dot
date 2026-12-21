@@ -5,7 +5,6 @@
 
 namespace esphome::donut {
 
-using esphome::dot::INPUT_KEY_MUTE;
 using esphome::dot::INPUT_KEY_VOLUMEDOWN;
 using esphome::dot::INPUT_KEY_VOLUMEUP;
 using esphome::dot::INPUT_KEY_ACTION;
@@ -38,7 +37,7 @@ bool DonutComponent::set_mute(bool enable) {
   this->allow_mic_set(false);
 
   // Update OEM acebuttond muteState
-  this->lipc_set_async(BUTTOND_SERVICE, BUTTOND_MUTE_PROP, MUTE_STATE_MUTED);
+  dot::Lipc::set(BUTTOND_SERVICE, BUTTOND_MUTE_PROP, MUTE_STATE_MUTED);
 
   return ok;
 }
@@ -48,12 +47,7 @@ void DonutComponent::handle_key(int which, uint16_t code, uint32_t value) {
   KeyEvent p;
   bool push = false;
 
-  if (is_privacy && code == INPUT_KEY_MUTE) {
-    if (value == 1) {
-      p = KeyEvent::MutePress;
-      push = true;
-    }
-  } else if (!is_privacy && code == INPUT_KEY_ACTION) {
+  if (!is_privacy && code == INPUT_KEY_ACTION) {
     if (value == 1 && !this->lvl_action_) {
       p = KeyEvent::ActionPress;
       push = true;

@@ -5,7 +5,6 @@
 
 namespace esphome::biscuit {
 
-using esphome::dot::INPUT_KEY_MUTE;
 using esphome::dot::INPUT_KEY_VOLUMEDOWN;
 using esphome::dot::INPUT_KEY_VOLUMEUP;
 using esphome::dot::INPUT_KEY_ACTION;
@@ -40,12 +39,7 @@ void BiscuitComponent::handle_key(int which, uint16_t code, uint32_t value) {
   KeyEvent p;
   bool push = false;
 
-  if (is_keypad && code == INPUT_KEY_MUTE) {
-    if (value == 1) {
-      p = KeyEvent::MutePress;
-      push = true;
-    }
-  } else if (is_keypad && (code == INPUT_KEY_ACTION || code == INPUT_KEY_ACTION_ALT)) {
+  if (is_keypad && (code == INPUT_KEY_ACTION || code == INPUT_KEY_ACTION_ALT)) {
     if (value == 1 && !this->lvl_action_) {
       p = KeyEvent::ActionPress;
       push = true;

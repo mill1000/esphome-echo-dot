@@ -33,7 +33,6 @@ inline constexpr const char *const ACCDET_PATH = "/sys/bus/platform/drivers/Accd
 
 // Linux input event codes
 inline constexpr int INPUT_EV_KEY = 1;            // 0x01 EV_KEY (event type)
-inline constexpr int INPUT_KEY_MUTE = 113;        // 0x71
 inline constexpr int INPUT_KEY_VOLUMEDOWN = 114;  // 0x72
 inline constexpr int INPUT_KEY_VOLUMEUP = 115;    // 0x73
 inline constexpr int INPUT_KEY_ACTION = 138;      // 0x8A
@@ -72,8 +71,6 @@ class DotComponent : public Component, public DotAudio {
 
   bool allow_mic_set(bool allowed);
   bool mic_muted();
-
-  void on_mute_pressed();
 
   // Enable/disable privacy via sysfs
   bool get_privacy_state();
@@ -122,7 +119,6 @@ class DotComponent : public Component, public DotAudio {
     VolumeUpRelease,
     VolumeDownPress,
     VolumeDownRelease,
-    MutePress,
   };
   std::vector<KeyEvent> key_events_;
 

@@ -139,26 +139,8 @@ void DotComponent::loop() {
         if (this->volume_down_key_binary_sensor_ != nullptr)
           this->volume_down_key_binary_sensor_->publish_state(false);
         break;
-
-      case KeyEvent::MutePress:
-        this->on_mute_pressed();
-        break;
     }
   }
-}
-
-void DotComponent::on_mute_pressed() {
-  // Switch mute state
-  this->mute_state_ = !this->mute_state_;
-
-  // Publish the updated mute switch
-  if (this->mute_switch_ != nullptr)
-    this->mute_switch_->publish_state(this->mute_state_);
-
-  // Enable/disable the mic in the audio daemon
-  bool mic_ok = this->allow_mic_set(!this->mute_state_);
-  if (!mic_ok)
-    ESP_LOGE(TAG, "button mute: allow_mic_set failed -- audiod capture gate may still be open");
 }
 
 bool DotComponent::get_privacy_state() {
