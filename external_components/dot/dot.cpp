@@ -62,9 +62,6 @@ void DotComponent::setup() {
     this->mark_failed();
     return;
   }
-
-  ESP_LOGI(TAG, "%s ready: ring fd=%d, latch=%d, MainVolume=%d, aux_plugged=%d", this->device_name(), this->ring_fd_,
-           (int) this->mute_state_, this->get_volume(), (int) this->aux_plugged_read());
 }
 
 void DotComponent::dump_config() {

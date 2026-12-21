@@ -115,7 +115,6 @@ class DotAudio {
   void playback_flush();
   int playback_underflow_ms();
 
-  int get_volume(void);
   void set_volume(float volume);
 
  protected:

@@ -25,8 +25,6 @@ namespace esphome::dot {
 //  DotAudio — mixer client + stream handles
 // ===========================================================================
 
-int DotAudio::get_volume() { return Lipc::get_int(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_MAIN_VOLUME); }
-
 void DotAudio::set_volume(float volume) {
   int v = static_cast<int>(volume * 100.0f + 0.5f);
 
