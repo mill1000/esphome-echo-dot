@@ -467,7 +467,6 @@ void DotComponent::lipc_set_async(const char *service, const char *prop, int val
 
 void DotRingLight::setup() {
   // One 3-byte RGB slot per segment, then one effect-data byte per segment
-  // (ESPHome's addressable-light effect bookkeeping, e.g. twinkle).
   this->buffer_.assign(static_cast<size_t>(RING_SEGMENTS) * 4, 0);
   this->internal_accessor_.color_data = this->buffer_.data();
   this->internal_accessor_.effect_data = this->buffer_.data() + static_cast<size_t>(RING_SEGMENTS) * 3;
@@ -475,25 +474,26 @@ void DotRingLight::setup() {
 }
 
 void DotRingLight::dump_config() {
-  ESP_LOGCONFIG(TAG, "LED Ring (IS31FL3236)");
+  ESP_LOGCONFIG(TAG, "LED Ring");
   ESP_LOGCONFIG(TAG, "  Segments: %d", RING_SEGMENTS);
 }
 
 void DotRingLight::clear_effect_data() { this->internal_accessor_.clear_effect_data(RING_SEGMENTS); }
 
 void DotRingLight::write_state(light::LightState *state) {
-  // Latch the whole ring as one frame: 12 segments x #RRGGBB + newline.
-  // The raw levels are what the correction chain (brightness + gamma)
-  // produced — exactly what the IS31FL3236 wants. The device controller owns
-  // the fd and appends the newline.
+  if (this->controller_ == nullptr)
+    return;
+
+  // Write the color into each of the segment as RRGGBB
   char hex[RING_SEGMENTS * 6 + 1];
   char *p = hex;
   for (int i = 0; i < RING_SEGMENTS; i++) {
     const Color c = this->get(i).get_raw();
     p += snprintf(p, 7, "%02x%02x%02x", c.red, c.green, c.blue);
   }
-  if (this->controller_ != nullptr)
-    this->controller_->ring_write_hex(hex);
+
+  this->controller_->ring_write_hex(hex);
+
   this->mark_shown_();
 }
 
@@ -502,17 +502,18 @@ void DotRingLight::write_state(light::LightState *state) {
 // ---------------------------------------------------------------------------
 
 void DotMuteSwitch::setup() {
-  bool state = this->controller_ != nullptr && this->controller_->get_privacy_state();
-  this->publish_state(state);
+  if (this->controller_ == nullptr)
+    return;
+
+  // Publish initial state
+  this->publish_state(this->controller_->get_privacy_state());
 }
 
 void DotMuteSwitch::write_state(bool state) {
-  // HA -> device: hand the write to the device's set_mute() (biscuit drives
-  // the hardware privacy latch cut/release + capture gate; donut engages the
-  // latch and keeps acebuttond + the capture gate in step). publish_state
-  // dedupes, so the resync poll can publish freely.
   if (this->controller_ == nullptr)
     return;
+
+  // Set mute on device
   if (this->controller_->set_mute(state))
     this->publish_state(state);
 }
@@ -524,24 +525,24 @@ void DotMuteSwitch::write_state(bool state) {
 void DotMuteButton::press_action() {
   if (this->controller_ == nullptr)
     return;
-  // One-shot mute: engage the privacy latch. Gen 3's latch is engage-only in
-  // software (release is hardware-only via the physical button), so there is
-  // no press-again-to-unmute behaviour here.
+
+  // Enable mute
   this->controller_->set_mute(true);
 }
 
 // ---------------------------------------------------------------------------
-// DotPrivacyLedBrightness
+// DotPrivacyLedBrightnessSwitch
 // ---------------------------------------------------------------------------
 
-void DotPrivacyLedBrightness::setup() {
+void DotPrivacyLedBrightnessSwitch::setup() {
   if (this->controller_ == nullptr)
     return;
 
+  // Publish initial state
   this->publish_state(this->controller_->get_privacy_led_brightness());
 }
 
-void DotPrivacyLedBrightness::write_state(bool state) {
+void DotPrivacyLedBrightnessSwitch::write_state(bool state) {
   if (this->controller_ == nullptr)
     return;
 
@@ -549,7 +550,7 @@ void DotPrivacyLedBrightness::write_state(bool state) {
     this->publish_state(state);
 }
 
-void DotPrivacyLedBrightness::loop() {
+void DotPrivacyLedBrightnessSwitch::loop() {
   if (this->controller_ == nullptr)
     return;
 
@@ -563,36 +564,52 @@ void DotPrivacyLedBrightness::loop() {
 }
 
 // ---------------------------------------------------------------------------
-// DotAuxSensor
+// DotAuxBinarySensor
 // ---------------------------------------------------------------------------
 
-void DotAuxSensor::loop() {
+void DotAuxBinarySensor::setup() {
   if (this->controller_ == nullptr)
     return;
+
+  // Publish initial state
+  this->publish_state(this->controller_->aux_plugged_read());
+}
+
+void DotAuxBinarySensor::loop() {
+  if (this->controller_ == nullptr)
+    return;
+
   uint32_t now = millis();
   if (now < this->next_poll_)
     return;
+
   this->next_poll_ = now + this->update_interval_;
+
   this->publish_state(this->controller_->aux_plugged_read());
 }
 
 // ---------------------------------------------------------------------------
-// DotPrivacySensor
+// DotPrivacyBinarySensor
 // ---------------------------------------------------------------------------
 
-void DotPrivacySensor::setup() {
+void DotPrivacyBinarySensor::setup() {
   if (this->controller_ == nullptr)
     return;
+
+  // Publish initial state
   this->publish_initial_state(this->controller_->get_privacy_state());
 }
 
-void DotPrivacySensor::loop() {
+void DotPrivacyBinarySensor::loop() {
   if (this->controller_ == nullptr)
     return;
+
   uint32_t now = millis();
   if (now < this->next_poll_)
     return;
+
   this->next_poll_ = now + this->update_interval_;
+
   this->publish_state(this->controller_->get_privacy_state());
 }
 

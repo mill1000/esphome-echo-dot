@@ -46,7 +46,7 @@ namespace esphome::dot {
 class DotComponent;
 class DotMuteButton;
 class DotMuteSwitch;
-class DotPrivacyLedBrightness;
+class DotPrivacyLedBrightnessSwitch;
 
 /// 3.5 mm jack detection — identical driver path on every Echo Dot.
 inline constexpr const char *const ACCDET_PATH = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged";
@@ -75,7 +75,7 @@ class DotComponent : public Component {
  public:
   // --- entity wiring (called from the generic `platform: dot` schemas) ---
   void set_mute_switch(DotMuteSwitch *sw) { this->mute_switch_ = sw; }
-  void set_privacy_led_brightness_switch(DotPrivacyLedBrightness *s) { this->privacy_led_brightness_ = s; }
+  void set_privacy_led_brightness_switch(DotPrivacyLedBrightnessSwitch *s) { this->privacy_led_brightness_ = s; }
   void set_action_key(binary_sensor::BinarySensor *s) { this->action_key_ = s; }
   void set_volume_up_key(binary_sensor::BinarySensor *s) { this->volume_up_key_ = s; }
   void set_volume_down_key(binary_sensor::BinarySensor *s) { this->volume_down_key_ = s; }
@@ -168,7 +168,7 @@ class DotComponent : public Component {
 
   // --- entity wiring ---
   DotMuteSwitch *mute_switch_{nullptr};
-  DotPrivacyLedBrightness *privacy_led_brightness_{nullptr};
+  DotPrivacyLedBrightnessSwitch *privacy_led_brightness_{nullptr};
   binary_sensor::BinarySensor *action_key_{nullptr};
   binary_sensor::BinarySensor *volume_up_key_{nullptr};
   binary_sensor::BinarySensor *volume_down_key_{nullptr};
@@ -261,9 +261,7 @@ class DotRingLight final : public light::AddressableLight {
   light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {0, 1, 2}, &this->correction_};
 };
 
-/// Mic-mute switch. Reflects the hardware latch/mute state; an HA write calls
-/// the device's ``set_mute()`` (biscuit: software latch cut/release + capture
-/// gate; donut: acebuttond ``muteState``).
+// Mute switch for devices with full software control of privacy state
 class DotMuteSwitch final : public switch_::Switch, public Component {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
@@ -276,11 +274,7 @@ class DotMuteSwitch final : public switch_::Switch, public Component {
   DotComponent *controller_{nullptr};
 };
 
-/// Press-to-mute button (donut / Gen 3). Gen 3's privacy latch is engage-only
-/// in software, so mute is a one-shot rather than a two-state switch: pressing
-/// engages the latch (``set_mute(true)``); there is no software "off" because
-/// latch release is hardware-only (the physical button). Only the donut device
-/// fragment instantiates it — biscuit keeps the ``DotMuteSwitch``.
+// Mute button for devices with only software enable of privacy state
 class DotMuteButton final : public button::Button {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
@@ -291,14 +285,10 @@ class DotMuteButton final : public button::Button {
   DotComponent *controller_{nullptr};
 };
 
-/// Privacy latch LED intensity: ON = full, OFF = dim. Biscuit-only (donut has
-/// no privacy-LED sysfs); the schema key is optional and only the biscuit
-/// device fragment instantiates it. Re-synced from the driver file on a
-/// configurable interval (default 2 s).
-class DotPrivacyLedBrightness final : public switch_::Switch, public Component {
+// Privacy LED intensity switch
+class DotPrivacyLedBrightnessSwitch final : public switch_::Switch, public Component {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
-  /// Re-sync cadence from the driver file (ms).
   void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
   float get_setup_priority() const override { return setup_priority::DATA; }
   void setup() override;
@@ -312,12 +302,13 @@ class DotPrivacyLedBrightness final : public switch_::Switch, public Component {
   uint32_t update_interval_{2000};
 };
 
-/// 3.5 mm jack plug detection (polled).
-class DotAuxSensor final : public binary_sensor::BinarySensor, public Component {
+// 3.5 mm  aux jack plug detect
+class DotAuxBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
   void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }
   float get_setup_priority() const override { return setup_priority::DATA; }
+  void setup() override;
   void loop() override;
 
  protected:
@@ -326,8 +317,8 @@ class DotAuxSensor final : public binary_sensor::BinarySensor, public Component 
   uint32_t update_interval_{1000};
 };
 
-/// Privacy-latch state (hardware mute), polled from the device's state file.
-class DotPrivacySensor final : public binary_sensor::BinarySensor, public Component {
+/// Mic privacy (hardware mute) state
+class DotPrivacyBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void set_controller(DotComponent *controller) { this->controller_ = controller; }
   void set_update_interval(uint32_t ms) { this->update_interval_ = ms; }

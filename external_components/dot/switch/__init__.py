@@ -8,8 +8,8 @@ from esphome.const import CONF_UPDATE_INTERVAL
 from .. import DotComponent, dot_ns
 
 DotMuteSwitch = dot_ns.class_("DotMuteSwitch", switch.Switch, cg.Component)
-DotPrivacyLedBrightness = dot_ns.class_(
-    "DotPrivacyLedBrightness", switch.Switch, cg.Component
+DotPrivacyLedBrightnessSwitch = dot_ns.class_(
+    "DotPrivacyLedBrightnessSwitch", switch.Switch, cg.Component
 )
 
 CONF_MUTE = "mute"
@@ -37,7 +37,7 @@ CONFIG_SCHEMA = cv.All(
                 DotMuteSwitch, icon="mdi:microphone-off"
             ),
             cv.Optional(CONF_PRIVACY_LED_BRIGHTNESS): switch.switch_schema(
-                DotPrivacyLedBrightness, icon="mdi:brightness-6"
+                DotPrivacyLedBrightnessSwitch, icon="mdi:brightness-6"
             ).extend(_poll_interval("2s")),
         }
     ),

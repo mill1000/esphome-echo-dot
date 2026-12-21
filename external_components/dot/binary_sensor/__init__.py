@@ -11,9 +11,11 @@ from esphome.const import (
 
 from .. import DotComponent, dot_ns
 
-DotAuxSensor = dot_ns.class_("DotAuxSensor", binary_sensor.BinarySensor, cg.Component)
-DotPrivacySensor = dot_ns.class_(
-    "DotPrivacySensor", binary_sensor.BinarySensor, cg.Component
+DotAuxBinarySensor = dot_ns.class_(
+    "DotAuxBinarySensor", binary_sensor.BinarySensor, cg.Component
+)
+DotPrivacyBinarySensor = dot_ns.class_(
+    "DotPrivacyBinarySensor", binary_sensor.BinarySensor, cg.Component
 )
 ThermalThrottleBinarySensor = dot_ns.class_(
     "ThermalThrottleBinarySensor", binary_sensor.BinarySensor, cg.PollingComponent
@@ -51,10 +53,10 @@ CONFIG_SCHEMA = cv.All(
                 binary_sensor.BinarySensor, icon="mdi:volume-down"
             ),
             cv.Optional(CONF_AUX): binary_sensor.binary_sensor_schema(
-                DotAuxSensor, icon="mdi:audio-input-stereo-minijack"
+                DotAuxBinarySensor, icon="mdi:audio-input-stereo-minijack"
             ).extend(_poll_interval("1s")),
             cv.Optional(CONF_PRIVACY): binary_sensor.binary_sensor_schema(
-                DotPrivacySensor, icon="mdi:microphone-off"
+                DotPrivacyBinarySensor, icon="mdi:microphone-off"
             ).extend(_poll_interval("50ms")),
             cv.Optional(CONF_THERMAL_THROTTLE): binary_sensor.binary_sensor_schema(
                 ThermalThrottleBinarySensor,
