@@ -18,4 +18,4 @@ binary_sensor:
   - platform: template
     name: Microphone Privacy
     icon: 'mdi:microphone-off'
-    lambda: 'return id(privacy_latch).state;'
+    lambda: 'return id(privacy_state).state;'

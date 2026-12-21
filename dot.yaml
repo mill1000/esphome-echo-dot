@@ -282,7 +282,7 @@ binary_sensor:
       on_click:
         - if:
             condition:
-              binary_sensor.is_on: privacy_latch
+              binary_sensor.is_on: privacy_state
             then: []  # muted: ignore
             else:
               - if:
@@ -323,7 +323,7 @@ binary_sensor:
 
     # Hardware privacy (mute) latch state
     privacy:
-      id: privacy_latch
+      id: privacy_state
       internal: true
       on_press:
         # Stop a running conversation
@@ -784,7 +784,7 @@ script:
           }
 
           // Show mute animation
-          if (id(privacy_latch).state) {
+          if (id(privacy_state).state) {
             id(ring_muted).execute();
             return;
           }
@@ -1052,7 +1052,7 @@ script:
     then:
       - if:
           condition:
-            binary_sensor.is_on: privacy_latch
+            binary_sensor.is_on: privacy_state
           then:
             - logger.log: "Wake word ignored: mic is muted"
           else:
