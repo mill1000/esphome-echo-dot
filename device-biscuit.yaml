@@ -17,6 +17,7 @@ switch:
     privacy_led_brightness:
       name: Bright Privacy LED
       restore_state: none
+      entity_category: config
 
 # Additional board temperature sensor
 # sensor:
