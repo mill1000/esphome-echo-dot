@@ -3,8 +3,6 @@
 #include <mutex>
 #include <vector>
 
-#include "esphome/components/dot/common.h"
-
 namespace esphome::donut {
 
 using esphome::dot::INPUT_KEY_MUTE;

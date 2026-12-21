@@ -1,6 +1,5 @@
 #include "dot_audio.h"
 
-#include "common.h"
 #include "dot.h"
 
 #include <dlfcn.h>
@@ -26,11 +25,12 @@ namespace esphome::dot {
 //  DotAudio — mixer client + stream handles
 // ===========================================================================
 
-void DotAudio::set_master_volume(float volume) {
-  // The OEM master volume is a plain audiod LIPC property (shared core — see
-  // common.h); no device-layer involvement.
+int DotAudio::get_volume() { return Lipc::get_int(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_MAIN_VOLUME); }
+
+void DotAudio::set_volume(float volume) {
   int v = static_cast<int>(volume * 100.0f + 0.5f);
-  audiod_volume_set(clamp(v, 0, 100));
+
+  Lipc::set(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_MAIN_VOLUME, clamp(v, 0, 100));
 }
 
 void DotAudio::adopt_aipc_group() {
@@ -430,7 +430,7 @@ void DotSpeaker::loop() {
 
 void DotSpeaker::set_volume(float volume) {
   Speaker::set_volume(volume);
-  this->parent_->set_master_volume(volume);
+  this->parent_->set_volume(volume);
 }
 
 void DotSpeaker::stop() {

@@ -63,7 +63,7 @@ void DotComponent::setup() {
   }
 
   ESP_LOGI(TAG, "%s ready: ring fd=%d, latch=%d, MainVolume=%d, aux_plugged=%d", this->device_name(), this->ring_fd_,
-           (int) this->mute_state_, this->volume_get(), (int) this->aux_plugged_read());
+           (int) this->mute_state_, this->get_volume(), (int) this->aux_plugged_read());
 }
 
 void DotComponent::dump_config() {
@@ -72,7 +72,7 @@ void DotComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Input devices: %d bound", (int) this->input_fds_.size());
   if (this->privacy_state_path_ != nullptr)
     ESP_LOGCONFIG(TAG, "  Privacy latch: %s", this->privacy_state_path_);
-  ESP_LOGCONFIG(TAG, "  Volume: LIPC %s MainVolume (dev form via %s)", AUDIOD_SERVICE, LIPC_SET);
+
   this->audio_dump_config();
 }
 
@@ -160,7 +160,7 @@ bool DotComponent::get_privacy_state() {
   if (this->privacy_state_path_ == nullptr)
     return false;
 
-  return read_sysfs_int(this->privacy_state_path_) == 1;
+  return Sysfs::read_int(this->privacy_state_path_) == 1;
 }
 
 bool DotComponent::enable_privacy() {
@@ -174,7 +174,7 @@ bool DotComponent::enable_privacy() {
   }
 
   // Enable privacy via sysfs
-  bool ok = sysfs_write_str(this->privacy_enable_path_, "1");
+  bool ok = Sysfs::write_str(this->privacy_enable_path_, "1");
 
   // Set local state and arm state resolution
   this->mute_state_ = true;
@@ -195,8 +195,8 @@ bool DotComponent::disable_privacy() {
   }
 
   // Disable privacy via sysfs
-  bool ok = sysfs_write_str(this->privacy_disable_path_, "1");
-  ok = sysfs_write_str(this->privacy_disable_path_, "0") && ok;
+  bool ok = Sysfs::write_str(this->privacy_disable_path_, "1");
+  ok = Sysfs::write_str(this->privacy_disable_path_, "0") && ok;
 
   // Set local state and arm state resolution
   this->mute_state_ = false;
@@ -215,30 +215,20 @@ bool DotComponent::set_privacy_led_brightness(int value) {
   if (value > 1)
     value = 1;
 
-  return sysfs_write_str(this->privacy_led_path_, value ? "1" : "0");
+  return Sysfs::write_str(this->privacy_led_path_, value ? "1" : "0");
 }
 
 bool DotComponent::get_privacy_led_brightness() {
   if (this->privacy_led_path_ == nullptr)
     return true;
 
-  return read_sysfs_int(this->privacy_led_path_) == 0;
+  return Sysfs::read_int(this->privacy_led_path_) == 0;
 }
 
-bool DotComponent::aux_plugged_read() { return read_sysfs_int(ACCDET_PATH) == 1; }
-
-int DotComponent::volume_get() {
-  int v = audiod_volume_get();
-  if (v >= 0)
-    this->volume_cache_ = v;
-
-  return v;
-}
-
-bool DotComponent::allow_mic_read() { return this->allow_mic_cache_; }
+bool DotComponent::aux_plugged_read() { return Sysfs::read_int(ACCDET_PATH) == 1; }
 
 bool DotComponent::allow_mic_read_raw() {
-  this->allow_mic_cache_ = lipc_get_int(AUDIOD_SERVICE, "AllowMic") == 1;
+  this->allow_mic_cache_ = Lipc::get_int(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC) == 1;
   return this->allow_mic_cache_;
 }
 
@@ -249,7 +239,7 @@ bool DotComponent::allow_mic_set(bool allowed) {
   // The hardware privacy latch is what actually cuts the mic at the AFE, so a
   // transient AllowMic write failure cannot leave the mic open.
   this->allow_mic_cache_ = allowed;
-  this->lipc_set_async(AUDIOD_SERVICE, "AllowMic", allowed ? 1 : 0);
+  this->lipc_set_async(Lipc::AUDIOD_SERVICE, Lipc::AUDIOD_ALLOW_MIC, allowed ? 1 : 0);
   return true;
 }
 
@@ -297,6 +287,14 @@ int DotComponent::open_input_device(const char *expected_name) {
 }
 
 void DotComponent::evdev_thread_main() {
+  struct InputEvent {
+    int32_t tv_sec;
+    int32_t tv_usec;
+    uint16_t type;
+    uint16_t code;
+    uint32_t value;
+  };
+
   auto names = this->input_device_names();
   int epfd = epoll_create1(0);
   if (epfd < 0) {
@@ -418,7 +416,7 @@ void DotComponent::lipc_thread_main() {
 void DotComponent::lipc_set_async(const char *service, const char *prop, int value) {
   // Construct LIPC set command
   std::string cmd =
-      std::string(LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
+      std::string(Lipc::LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
 
   // Queue for execution by LIPC thread
   {

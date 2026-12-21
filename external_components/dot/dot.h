@@ -19,8 +19,6 @@
 #include "esphome/components/light/addressable_light.h"
 #include "esphome/components/switch/switch.h"
 
-#include "esphome/components/dot/common.h"
-
 #include "dot_audio.h"
 
 namespace esphome::dot {
@@ -67,14 +65,10 @@ class DotComponent : public Component, public DotAudio {
   // Aux jack
   bool aux_plugged_read();
 
-  int volume_get();
-
-  bool allow_mic_read();
   bool allow_mic_read_raw();
 
   bool allow_mic_set(bool allowed);
   bool mic_muted();
-  bool latch_tracked() const { return this->mute_state_; }
 
   void on_mute_pressed();
 
@@ -150,7 +144,6 @@ class DotComponent : public Component, public DotAudio {
   uint32_t mute_state_correct_at_{0};
   bool mute_state_{false};
 
-  int volume_cache_{-1};
   bool allow_mic_cache_{true};
 };
 
@@ -238,6 +231,62 @@ class DotPrivacyBinarySensor final : public binary_sensor::BinarySensor,
  protected:
   uint32_t next_poll_{0};
   uint32_t update_interval_{50};
+};
+
+class Lipc {
+ public:
+  // The OEM daemons use LIPC to communicate
+  // LIPC (local IPC) tools
+  static constexpr const char *const LIPC_SET = "/system/bin/lipc-set-prop";
+  static constexpr const char *const LIPC_GET = "/system/bin/lipc-get-prop";
+
+  // OEM audio daemon LIPC service
+  static constexpr const char *const AUDIOD_SERVICE = "com.doppler.audiod";
+  static constexpr const char *const AUDIOD_MAIN_VOLUME = "MainVolume";
+  static constexpr const char *const AUDIOD_ALLOW_MIC = "AllowMic";
+
+  static inline int get_int(const char *service, const char *prop) {
+    std::string cmd = std::string(LIPC_GET) + " " + service + " " + prop + " 2>/dev/null";
+    FILE *f = popen(cmd.c_str(), "r");
+    if (f == nullptr)
+      return -1;
+    char buf[32] = {0};
+    int ok = fgets(buf, sizeof(buf), f) != nullptr;
+    pclose(f);
+    if (!ok)
+      return -1;
+    int v = atoi(buf);
+    return (v >= 0) ? v : -1;
+  }
+
+  static inline bool set(const char *service, const char *prop, int value) {
+    std::string cmd =
+        std::string(LIPC_SET) + " " + service + " " + prop + " " + std::to_string(value) + " >/dev/null 2>&1";
+    return system(cmd.c_str()) == 0;
+  }
+};
+
+class Sysfs {
+ public:
+  static inline int read_int(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (f == nullptr)
+      return -1;
+    int v = -1;
+    if (fscanf(f, "%d", &v) != 1)
+      v = -1;
+    fclose(f);
+    return v;
+  }
+
+  static inline bool write_str(const char *path, const char *value) {
+    FILE *f = fopen(path, "w");
+    if (f == nullptr)
+      return false;
+    int ok = fprintf(f, "%s", value) >= 0;
+    fclose(f);
+    return ok;
+  }
 };
 
 }  // namespace esphome::dot
